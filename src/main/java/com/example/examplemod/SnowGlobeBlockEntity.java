@@ -1,6 +1,7 @@
 package com.example.examplemod;
 
 import java.util.List;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -20,7 +21,14 @@ public class SnowGlobeBlockEntity extends BlockEntity {
 
     public void setFrames(List<Frame> newFrames) {
         frames = List.copyOf(newFrames);
-        setChanged(); // we tell the game that this needs saving
+        setChanged();
+        if (level != null && !level.isClientSide()) {
+            SnowGlobeFramesSync.sendToTracking(this);
+        }
+    }
+
+    public void setFramesFromClient(List<Frame> newFrames) {
+        frames = List.copyOf(newFrames);
     }
 
     @Override

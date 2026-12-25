@@ -24,6 +24,14 @@ public class Recorder {
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
         event.registrar("1").playToServer(SnowGlobeAction.TYPE, SnowGlobeAction.CODEC,
                 (action, context) -> start((ServerPlayer) context.player(), action));
+        event.registrar("1").playToClient(
+                SnowGlobeFramesSync.TYPE,
+                SnowGlobeFramesSync.CODEC,
+                (payload, context) -> {
+                    if (context.player().level().getBlockEntity(payload.pos()) instanceof SnowGlobeBlockEntity globe) {
+                        globe.setFramesFromClient(payload.frames());
+                    }
+                });
     }
 
     private static void start(ServerPlayer player, SnowGlobeAction action) {
