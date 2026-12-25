@@ -24,6 +24,14 @@ public class SnowGlobeBlockEntity extends BlockEntity {
         super(ExampleMod.SNOW_GLOBE_ENTITY.get(), pos, state);
     }
 
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level != null && !level.isClientSide()) {
+            Recorder.watch(this);
+        }
+    }
+
     public void setOwner(UUID newOwner) {
         owner = newOwner;
         setChanged();
