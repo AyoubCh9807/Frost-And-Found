@@ -15,6 +15,11 @@ public class SnowGlobeScreen extends Screen {
     private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
             .withZone(ZoneId.systemDefault());
 
+    private static final String[] TINT_NAMES = {
+            "Blue", "Green", "Red", "Yellow", "Orange", "White", "Black", "Purple", "Pink" };
+    private static final int[] TINT_COLORS = {
+            0x55CCFF, 0x55FF66, 0xFF4444, 0xFFEE55, 0xFFAA44, 0xFFFFFF, 0x111111, 0xAA55FF, 0xFF77CC };
+
     private final BlockPos pos;
     private SnowGlobeSettings settings;
 
@@ -153,11 +158,10 @@ public class SnowGlobeScreen extends Screen {
                 b.setMessage(Component.literal("Mirror: " + (stubMirror ? "ON" : "OFF")));
             }).bounds(left, stubY + 26, 106, 20).build());
         } else if (tab == 1) {
-            addRenderableWidget(
-                    Button.builder(Component.literal("Tint: #" + Integer.toHexString(stubTint).toUpperCase()), b -> {
-                        stubTint = stubTint == 0x55CCFF ? 0x88FFDD : (stubTint == 0x88FFDD ? 0xFFAA44 : 0x55CCFF);
-                        b.setMessage(Component.literal("Tint: #" + Integer.toHexString(stubTint).toUpperCase()));
-                    }).bounds(left, stubY, 106, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Tint: " + tintName(stubTint)), b -> {
+                stubTint = TINT_COLORS[(tintIndex(stubTint) + 1) % TINT_COLORS.length];
+                b.setMessage(Component.literal("Tint: " + tintName(stubTint)));
+            }).bounds(left, stubY, 106, 20).build());
 
             addRenderableWidget(
                     Button.builder(Component.literal("Opacity: " + Math.round(stubOpacity * 100) + "%"), b -> {
@@ -243,6 +247,19 @@ public class SnowGlobeScreen extends Screen {
         double area = Math.min(SnowGlobeSettings.MAX_AREA_BLOCKS, settings.widthBlocks() * settings.heightBlocks());
         // Yeah i have the ² key on my keyboard
         graphics.text(font, String.format("Area: %.0f / 1024 blk²", area), left, top + 182, 0x77BBEE, false);
+    }
+
+    private static int tintIndex(int color) {
+        for (int i = 0; i < TINT_COLORS.length; i++) {
+            if (TINT_COLORS[i] == (color & 0xFFFFFF))
+                return i;
+        }
+        return -1;
+    }
+
+    private static String tintName(int color) {
+        int index = tintIndex(color);
+        return index < 0 ? "Custom" : TINT_NAMES[index];
     }
 
     private static String formatDim(double v) {

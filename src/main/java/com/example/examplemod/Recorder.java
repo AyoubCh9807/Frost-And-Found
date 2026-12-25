@@ -24,6 +24,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 public class Recorder {
     private static final List<Session> ACTIVE = new ArrayList<>();
+    private static final Vec3 OUTSIDE = new Vec3(0, -10000, 0);
 
     private static class Session {
         ServerPlayer player;
@@ -33,6 +34,10 @@ public class Recorder {
         boolean recording;
         int tick;
         ArmorStand ghost;
+        int halfWidth;
+        int halfHeight;
+        int tint;
+        boolean outside;
         String mode;
         float speed;
         float time;
@@ -60,10 +65,9 @@ public class Recorder {
     }
 
     private static void updateSettings(ServerPlayer player, SnowGlobeUpdateSettings update) {
-        if (!player.blockPosition().closerThan(update.pos(), 8))
-            return;
-        if (!(player.level().getBlockEntity(update.pos()) instanceof SnowGlobeBlockEntity globe))
-            return;
+        if (!player.blockPosition().closerThan(update.pos(), 8)) return;
+        if (!(player.level().getBlockEntity(update.pos())
+                instanceof SnowGlobeBlockEntity globe)) return;
 
         SnowGlobeSettings next = update.settings();
 
@@ -92,10 +96,9 @@ public class Recorder {
     }
 
     private static void command(ServerPlayer player, SnowGlobeCommand command) {
-        if (!player.blockPosition().closerThan(command.pos(), 8))
-            return;
-        if (!(player.level().getBlockEntity(command.pos()) instanceof SnowGlobeBlockEntity globe))
-            return;
+        if (!player.blockPosition().closerThan(command.pos(), 8)) return;
+        if (!(player.level().getBlockEntity(command.pos())
+                instanceof SnowGlobeBlockEntity globe)) return;
 
         GlobalPos target = GlobalPos.of(player.level().dimension(), command.pos());
 
@@ -106,8 +109,7 @@ public class Recorder {
             }
 
             ACTIVE.removeIf(s -> {
-                if (!s.globe.equals(target))
-                    return false;
+                if (!s.globe.equals(target)) return false;
                 removeGhost(s);
                 return true;
             });
@@ -125,10 +127,9 @@ public class Recorder {
     }
 
     private static void start(ServerPlayer player, SnowGlobeAction action) {
-        if (!player.blockPosition().closerThan(action.pos(), 8))
-            return;
-        if (!(player.level().getBlockEntity(action.pos()) instanceof SnowGlobeBlockEntity globe))
-            return;
+        if (!player.blockPosition().closerThan(action.pos(), 8)) return;
+        if (!(player.level().getBlockEntity(action.pos())
+                instanceof SnowGlobeBlockEntity globe)) return;
 
         if (action.record() && globe.isLocked()) {
             player.sendSystemMessage(Component.literal("This globe is locked."));
@@ -136,8 +137,7 @@ public class Recorder {
         }
 
         ACTIVE.removeIf(other -> {
-            if (other.player != player)
-                return false;
+            if (other.player != player) return false;
             removeGhost(other);
             return true;
         });
@@ -146,6 +146,9 @@ public class Recorder {
         s.player = player;
         s.globe = GlobalPos.of(player.level().dimension(), action.pos());
         s.recording = action.record();
+        s.halfWidth = (int) (globe.getSettings().widthBlocks() / 2);
+        s.halfHeight = (int) (globe.getSettings().heightBlocks() / 2);
+        s.tint = globe.getSettings().tintRgb();
 
         if (s.recording) {
             s.frames = new ArrayList<>();
@@ -185,8 +188,7 @@ public class Recorder {
     }
 
     private static void removeGhost(Session s) {
-        if (s.ghost != null)
-            s.ghost.discard();
+        if (s.ghost != null) s.ghost.discard();
     }
 
     private static void playSound(ServerLevel level, Vec3 pos,
@@ -205,6 +207,10 @@ public class Recorder {
             ServerLevel level = event.getServer().getLevel(s.globe.dimension());
 
             if (s.recording) {
+                if (level != null && s.tick % 10 == 0) {
+                    AreaOutline.draw(level, s.globe.pos(), s.halfWidth, s.halfHeight, s.tint);
+                }
+
                 if (s.done && s.frames.isEmpty()) {
                     s.player.sendSystemMessage(Component.literal("Recording cancelled."));
                     return true;
@@ -233,8 +239,20 @@ public class Recorder {
                 }
 
                 if (s.tick >= 0) {
+                    Vec3 rel = s.player.position().subtract(origin);
+                    boolean outside = Math.abs(rel.x) > s.halfWidth + 0.5
+                            || Math.abs(rel.z) > s.halfWidth + 0.5
+                            || rel.y < -s.halfHeight
+                            || rel.y >= s.halfHeight + 1;
+                    if (outside != s.outside) {
+                        s.outside = outside;
+                        s.player.sendSystemMessage(outside
+                                ? Component.literal("Outside the globe's area!").withColor(0xFF4444)
+                                : Component.literal("Back inside.").withColor(0x33DDFF));
+                    }
+
                     s.frames.add(new Frame(
-                            s.player.position().subtract(origin),
+                            outside ? OUTSIDE : rel,
                             s.player.getYHeadRot(),
                             s.player.getXRot(),
                             s.player.isCrouching()));
@@ -245,10 +263,10 @@ public class Recorder {
                                 pp.x, pp.y + 1.0, pp.z, 3, 0.25, 0.5, 0.25, 0.0);
                     }
                 }
-                if (++s.tick < 200 && !s.done)
-                    return false;
+                if (++s.tick < 200 && !s.done) return false;
 
-                if (level != null && level.getBlockEntity(s.globe.pos()) instanceof SnowGlobeBlockEntity globe) {
+                if (level != null && level.getBlockEntity(s.globe.pos())
+                        instanceof SnowGlobeBlockEntity globe) {
                     if (globe.isLocked()) {
                         s.player.sendSystemMessage(Component.literal("Globe was locked, recording not saved."));
                         return true;
@@ -273,28 +291,39 @@ public class Recorder {
                 return true;
             }
 
+            if (s.clock % 10 == 0) {
+                AreaOutline.draw(level, s.globe.pos(), s.halfWidth, s.halfHeight, s.tint);
+            }
+
             s.tick = (int) s.time;
             Frame f = s.frames.get(s.tick);
             Frame next = s.frames.get(Math.min(s.tick + 1, s.frames.size() - 1));
-            Vec3 p = origin.add(f.pos().lerp(next.pos(), s.time - s.tick));
 
-            if (s.ghost == null) {
-                s.ghost = new ArmorStand(level, p.x, p.y, p.z);
-                s.ghost.setNoGravity(true);
-                s.ghost.setShowArms(true);
-                s.ghost.setGlowingTag(true);
-                level.addFreshEntity(s.ghost);
-                level.sendParticles(ParticleTypes.END_ROD,
-                        p.x, p.y + 1.0, p.z, 20, 0.35, 0.7, 0.35, 0.02);
-            }
-            s.ghost.snapTo(p.x, p.y, p.z, f.yaw(), 0);
-            s.ghost.setHeadPose(new Rotations(f.pitch(), 0, 0));
+            if (f.pos().y <= OUTSIDE.y) {
+                removeGhost(s);
+                s.ghost = null;
+            } else {
+                Vec3 to = next.pos().y <= OUTSIDE.y ? f.pos() : next.pos();
+                Vec3 p = origin.add(f.pos().lerp(to, s.time - s.tick));
 
-            if (s.clock % 4 == 0) {
-                level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + 1, p.z,
-                        5, 0.3, 0.6, 0.3, 0);
-                level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, p.x, p.y + 0.2, p.z,
-                        1, 0.15, 0.1, 0.15, 0.0);
+                if (s.ghost == null) {
+                    s.ghost = new ArmorStand(level, p.x, p.y, p.z);
+                    s.ghost.setNoGravity(true);
+                    s.ghost.setShowArms(true);
+                    s.ghost.setGlowingTag(true);
+                    level.addFreshEntity(s.ghost);
+                    level.sendParticles(ParticleTypes.END_ROD,
+                            p.x, p.y + 1.0, p.z, 20, 0.35, 0.7, 0.35, 0.02);
+                }
+                s.ghost.snapTo(p.x, p.y, p.z, f.yaw(), 0);
+                s.ghost.setHeadPose(new Rotations(f.pitch(), 0, 0));
+
+                if (s.clock % 4 == 0) {
+                    level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + 1, p.z,
+                            5, 0.3, 0.6, 0.3, 0);
+                    level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, p.x, p.y + 0.2, p.z,
+                            1, 0.15, 0.1, 0.15, 0.0);
+                }
             }
 
             replayBlocks(level, s);
@@ -336,8 +365,7 @@ public class Recorder {
     private static void replayBlocks(ServerLevel level, Session s) {
         for (BlockAction a : s.actions) {
             int age = s.tick - a.tick();
-            if (age < 0)
-                continue; // didnt happened yet
+            if (age < 0) continue; // didnt happened yet
 
             BlockPos at = s.globe.pos().offset(a.offset());
             double x = at.getX() + 0.5, y = at.getY() + 0.5, z = at.getZ() + 0.5;
@@ -359,14 +387,15 @@ public class Recorder {
                         new BlockParticleOption(ParticleTypes.BLOCK, a.state()),
                         x, y, z, 30, 0.25, 0.25, 0.25, 0);
                 playSound(level, new Vec3(x, y, z), net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
-                        net.minecraft.resources.Identifier.withDefaultNamespace("block.snow.break")), 0.5f, 1.2f);
+                            net.minecraft.resources.Identifier.withDefaultNamespace("block.snow.break")), 0.5f, 1.2f);
             }
         }
     }
 
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
         if (event.getEntity() instanceof ServerPlayer player
-                && event.getLevel().getBlockEntity(event.getPos()) instanceof SnowGlobeBlockEntity globe) {
+                && event.getLevel().getBlockEntity(event.getPos())
+                instanceof SnowGlobeBlockEntity globe) {
             globe.setOwner(player.getUUID());
         }
 
@@ -392,9 +421,12 @@ public class Recorder {
     }
 
     private static void record(Session s, BlockPos pos, BlockState state, boolean placed) {
-        if (!s.recording || s.tick < 0)
-            return;
-        s.actions.add(new BlockAction(s.tick, pos.subtract(s.globe.pos()), state, placed));
+        if (!s.recording || s.tick < 0) return;
+        BlockPos offset = pos.subtract(s.globe.pos());
+        if (Math.abs(offset.getX()) > s.halfWidth
+                || Math.abs(offset.getY()) > s.halfHeight
+                || Math.abs(offset.getZ()) > s.halfWidth) return;
+        s.actions.add(new BlockAction(s.tick, offset, state, placed));
     }
 
     public static void protectGhost(AttackEntityEvent event) {
