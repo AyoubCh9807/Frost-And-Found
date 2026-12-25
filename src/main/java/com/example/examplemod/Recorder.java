@@ -31,6 +31,14 @@ public class Recorder {
         boolean recording;
         int tick;
         ArmorStand ghost;
+        String mode;
+        float speed;
+        float time;
+        int direction = 1;
+        int last = -1;
+        int clock;
+        boolean done;
+        final Map<BlockAction, Integer> markers = new HashMap<>();
     }
 
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
@@ -59,6 +67,13 @@ public class Recorder {
         if (!(player.level().getBlockEntity(action.pos()) instanceof SnowGlobeBlockEntity globe))
             return;
 
+        ACTIVE.removeIf(other -> {
+            if (other.player != player)
+                return false;
+            removeGhost(other);
+            return true;
+        });
+
         Session s = new Session();
         s.player = player;
         s.globe = GlobalPos.of(player.level().dimension(), action.pos());
@@ -72,6 +87,12 @@ public class Recorder {
             playSound((ServerLevel) player.level(), Vec3.atCenterOf(action.pos()),
                     SoundEvents.NOTE_BLOCK_PLING.value(), 0.8f, 0.8f);
         } else {
+            s.mode = globe.getSettings().playbackMode();
+            s.speed = globe.getSettings().speed();
+            if (s.mode.equals("OFF")) {
+                player.sendSystemMessage(Component.literal("Playback is off."));
+                return;
+            }
             s.frames = globe.getFrames();
             s.actions = globe.getActions();
             if (s.frames.isEmpty()) {
@@ -82,12 +103,6 @@ public class Recorder {
                     SoundEvents.AMETHYST_BLOCK_CHIME, 1.0f, 1.2f);
         }
 
-        ACTIVE.removeIf(other -> {
-            if (other.player != player)
-                return false;
-            removeGhost(other);
-            return true;
-        });
         ACTIVE.add(s);
     }
 
@@ -161,7 +176,8 @@ public class Recorder {
                 return true;
             }
 
-            if (level == null || s.tick >= s.frames.size()) {
+            if (level == null || s.done || !level.isLoaded(s.globe.pos())
+                    || !(level.getBlockEntity(s.globe.pos()) instanceof SnowGlobeBlockEntity)) {
                 if (level != null) {
                     playSound(level, center, net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
                             net.minecraft.resources.Identifier.withDefaultNamespace("block.glass.break")), 0.4f, 1.6f);
@@ -170,8 +186,10 @@ public class Recorder {
                 return true;
             }
 
+            s.tick = (int) s.time;
             Frame f = s.frames.get(s.tick);
-            Vec3 p = origin.add(f.pos());
+            Frame next = s.frames.get(Math.min(s.tick + 1, s.frames.size() - 1));
+            Vec3 p = origin.add(f.pos().lerp(next.pos(), s.time - s.tick));
 
             if (s.ghost == null) {
                 s.ghost = new ArmorStand(level, p.x, p.y, p.z);
@@ -185,7 +203,7 @@ public class Recorder {
             s.ghost.snapTo(p.x, p.y, p.z, f.yaw(), 0);
             s.ghost.setHeadPose(new Rotations(f.pitch(), 0, 0));
 
-            if (s.tick % 4 == 0) {
+            if (s.clock % 4 == 0) {
                 level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + 1, p.z,
                         5, 0.3, 0.6, 0.3, 0);
                 level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, p.x, p.y + 0.2, p.z,
@@ -193,9 +211,38 @@ public class Recorder {
             }
 
             replayBlocks(level, s);
-            s.tick++;
+            advance(s);
             return false;
         });
+    }
+
+    private static void advance(Session s) {
+        int end = s.frames.size() - 1;
+        float next = s.time + s.speed * s.direction;
+        s.last = s.tick;
+        s.clock++;
+
+        if (next > end) {
+            if (s.tick < end) {
+                next = end;
+            } else if (s.mode.equals("LOOP")) {
+                next = 0;
+                s.last = -1;
+            } else if (s.mode.equals("PING_PONG")) {
+                next = Math.max(0, end - s.speed);
+                s.direction = -1;
+            } else {
+                s.done = true;
+            }
+        } else if (next < 0) {
+            if (s.tick > 0) {
+                next = 0;
+            } else {
+                next = Math.min(end, s.speed);
+                s.direction = 1;
+            }
+        }
+        s.time = next;
     }
 
     // show block changes without touching the actual world
@@ -213,12 +260,14 @@ public class Recorder {
                         && b.offset().equals(a.offset())
                         && b.tick() >= a.tick() && b.tick() <= s.tick);
                 // a marker lasts 80 ticks, we so send it again when it fades
-                if (!brokenSince && age % 80 == 0) {
+                Integer sent = s.markers.get(a);
+                if (!brokenSince && (sent == null || s.clock - sent >= 80)) {
+                    s.markers.put(a, s.clock);
                     level.sendParticles(
                             new BlockParticleOption(ParticleTypes.BLOCK_MARKER, a.state()),
                             x, y, z, 1, 0, 0, 0, 0);
                 }
-            } else if (age == 0) {
+            } else if (s.direction > 0 && a.tick() > s.last && a.tick() <= s.tick) {
                 level.sendParticles(
                         new BlockParticleOption(ParticleTypes.BLOCK, a.state()),
                         x, y, z, 30, 0.25, 0.25, 0.25, 0);
