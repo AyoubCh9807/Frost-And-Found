@@ -1,7 +1,11 @@
 package com.example.examplemod;
 
+import java.util.function.Supplier;
+
+import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
@@ -17,10 +21,15 @@ public class ExampleMod {
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(MODID);
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
 
-    public static final DeferredBlock<SnowGlobeBlock> SNOW_GLOBE =
-            BLOCKS.registerBlock("snow_globe", SnowGlobeBlock::new);
-    public static final DeferredItem<BlockItem> SNOW_GLOBE_ITEM =
-            ITEMS.registerSimpleBlockItem("snow_globe", SNOW_GLOBE);
+    public static final DeferredBlock<SnowGlobeBlock> SNOW_GLOBE = BLOCKS.registerBlock("snow_globe",
+            SnowGlobeBlock::new);
+    public static final DeferredItem<BlockItem> SNOW_GLOBE_ITEM = ITEMS.registerSimpleBlockItem("snow_globe",
+            SNOW_GLOBE);
+    public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister
+            .create(Registries.BLOCK_ENTITY_TYPE, MODID);
+    public static final Supplier<BlockEntityType<SnowGlobeBlockEntity>> SNOW_GLOBE_ENTITY = BLOCK_ENTITIES.register(
+            "snow_globe",
+            () -> new BlockEntityType<>(SnowGlobeBlockEntity::new, SNOW_GLOBE.get()));
 
     public ExampleMod(IEventBus modEventBus) {
         BLOCKS.register(modEventBus);
@@ -28,6 +37,7 @@ public class ExampleMod {
         modEventBus.addListener(this::addCreative);
         modEventBus.addListener(Recorder::registerPayloads);
         NeoForge.EVENT_BUS.addListener(Recorder::tick);
+        BLOCK_ENTITIES.register(modEventBus);
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {

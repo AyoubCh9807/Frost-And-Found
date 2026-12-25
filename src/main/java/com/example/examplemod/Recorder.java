@@ -11,7 +11,6 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 public class Recorder {
-    private static final Map<GlobalPos, List<Vec3>> SAVED = new HashMap<>();
     private static final List<Session> ACTIVE = new ArrayList<>();
 
     private static class Session {
@@ -29,6 +28,9 @@ public class Recorder {
 
     private static void start(ServerPlayer player, SnowGlobeAction action) {
         if (!player.blockPosition().closerThan(action.pos(), 8)) return;
+        // get the data stored on this particular globe
+        if (!(player.level().getBlockEntity(action.pos())
+                instanceof SnowGlobeBlockEntity globe)) return;
 
         Session s = new Session();
         s.player = player;
@@ -40,8 +42,8 @@ public class Recorder {
             s.tick = -60; // 3s countdown
             player.sendSystemMessage(Component.literal("Recording in 3 seconds..."));
         } else {
-            s.frames = SAVED.get(s.globe);
-            if (s.frames == null) {
+            s.frames = globe.getFrames();
+            if (s.frames.isEmpty()) {
                 player.sendSystemMessage(Component.literal("Nothing recorded yet."));
                 return;
             }
@@ -59,8 +61,14 @@ public class Recorder {
                 if (s.tick == 0) s.player.sendSystemMessage(Component.literal("Recording!"));
                 if (s.tick >= 0) s.frames.add(s.player.position().subtract(origin));
                 if (++s.tick < 200) return false;
-                SAVED.put(s.globe, s.frames);
-                s.player.sendSystemMessage(Component.literal("Saved."));
+
+                // save onto the globe if its still there
+                ServerLevel world = event.getServer().getLevel(s.globe.dimension());
+                if (world != null && world.getBlockEntity(s.globe.pos())
+                        instanceof SnowGlobeBlockEntity globe) {
+                    globe.setFrames(s.frames);
+                    s.player.sendSystemMessage(Component.literal("Saved."));
+                }
                 return true;
             }
 
