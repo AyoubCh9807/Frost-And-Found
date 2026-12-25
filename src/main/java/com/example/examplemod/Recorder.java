@@ -19,6 +19,7 @@ import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 public class Recorder {
@@ -49,17 +50,78 @@ public class Recorder {
                 (action, context) -> start((ServerPlayer) context.player(), action));
 
         registrar.playToServer(SnowGlobeUpdateSettings.TYPE, SnowGlobeUpdateSettings.CODEC,
-                (update, context) -> {
-                    ServerPlayer player = (ServerPlayer) context.player();
-                    if (!player.blockPosition().closerThan(update.pos(), 8))
-                        return;
-                    if (player.level().getBlockEntity(update.pos()) instanceof SnowGlobeBlockEntity globe) {
-                        globe.setSettings(update.settings());
-                    }
-                });
+                (update, context) -> updateSettings((ServerPlayer) context.player(), update));
+
+        registrar.playToServer(SnowGlobeCommand.TYPE, SnowGlobeCommand.CODEC,
+                (command, context) -> command((ServerPlayer) context.player(), command));
 
         registrar.playToClient(SnowGlobeFramesSync.TYPE, SnowGlobeFramesSync.CODEC);
         registrar.playToClient(SnowGlobeSettingsSync.TYPE, SnowGlobeSettingsSync.CODEC);
+    }
+
+    private static void updateSettings(ServerPlayer player, SnowGlobeUpdateSettings update) {
+        if (!player.blockPosition().closerThan(update.pos(), 8))
+            return;
+        if (!(player.level().getBlockEntity(update.pos()) instanceof SnowGlobeBlockEntity globe))
+            return;
+
+        SnowGlobeSettings next = update.settings();
+
+        if (!globe.isOwner(player)) {
+            if (globe.isLocked()) {
+                if (!next.equals(globe.getSettings())) {
+                    player.sendSystemMessage(Component.literal("This globe is locked."));
+                }
+                PacketDistributor.sendToPlayer(player,
+                        new SnowGlobeSettingsSync(update.pos(), globe.getSettings()));
+                return;
+            }
+            if (next.locked()) {
+                player.sendSystemMessage(Component.literal("Only the player who placed this globe can lock it."));
+                next = unlocked(next);
+            }
+        }
+        globe.setSettings(next);
+    }
+
+    private static SnowGlobeSettings unlocked(SnowGlobeSettings s) {
+        return new SnowGlobeSettings(
+                s.recordingName(), s.recordedAtEpochMs(), s.widthBlocks(), s.heightBlocks(),
+                s.playbackMode(), s.speed(), s.startOffsetTicks(), s.mirror(), s.tintRgb(),
+                s.opacity(), s.showPlayer(), s.showBlocks(), s.showLookVector(), false);
+    }
+
+    private static void command(ServerPlayer player, SnowGlobeCommand command) {
+        if (!player.blockPosition().closerThan(command.pos(), 8))
+            return;
+        if (!(player.level().getBlockEntity(command.pos()) instanceof SnowGlobeBlockEntity globe))
+            return;
+
+        GlobalPos target = GlobalPos.of(player.level().dimension(), command.pos());
+
+        if (command.clear()) {
+            if (globe.isLocked()) {
+                player.sendSystemMessage(Component.literal("This globe is locked."));
+                return;
+            }
+
+            ACTIVE.removeIf(s -> {
+                if (!s.globe.equals(target))
+                    return false;
+                removeGhost(s);
+                return true;
+            });
+            globe.setFrames(List.of());
+            globe.setActions(List.of());
+            player.sendSystemMessage(Component.literal("Recording cleared."));
+            return;
+        }
+
+        for (Session s : ACTIVE) {
+            if (s.globe.equals(target) && (!s.recording || s.player == player)) {
+                s.done = true;
+            }
+        }
     }
 
     private static void start(ServerPlayer player, SnowGlobeAction action) {
@@ -67,6 +129,11 @@ public class Recorder {
             return;
         if (!(player.level().getBlockEntity(action.pos()) instanceof SnowGlobeBlockEntity globe))
             return;
+
+        if (action.record() && globe.isLocked()) {
+            player.sendSystemMessage(Component.literal("This globe is locked."));
+            return;
+        }
 
         ACTIVE.removeIf(other -> {
             if (other.player != player)
@@ -138,6 +205,11 @@ public class Recorder {
             ServerLevel level = event.getServer().getLevel(s.globe.dimension());
 
             if (s.recording) {
+                if (s.done && s.frames.isEmpty()) {
+                    s.player.sendSystemMessage(Component.literal("Recording cancelled."));
+                    return true;
+                }
+
                 if (level != null && s.tick < 0 && s.tick % 20 == 0) {
                     int remaining = (-s.tick) / 20;
                     if (remaining == 2) {
@@ -173,10 +245,14 @@ public class Recorder {
                                 pp.x, pp.y + 1.0, pp.z, 3, 0.25, 0.5, 0.25, 0.0);
                     }
                 }
-                if (++s.tick < 200)
+                if (++s.tick < 200 && !s.done)
                     return false;
 
                 if (level != null && level.getBlockEntity(s.globe.pos()) instanceof SnowGlobeBlockEntity globe) {
+                    if (globe.isLocked()) {
+                        s.player.sendSystemMessage(Component.literal("Globe was locked, recording not saved."));
+                        return true;
+                    }
                     globe.setFrames(s.frames);
                     globe.setActions(s.actions);
                     playSound(level, center, SoundEvents.PLAYER_LEVELUP, 0.7f, 1.5f);
@@ -289,6 +365,11 @@ public class Recorder {
     }
 
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player
+                && event.getLevel().getBlockEntity(event.getPos()) instanceof SnowGlobeBlockEntity globe) {
+            globe.setOwner(player.getUUID());
+        }
+
         for (Session s : ACTIVE) {
             if (s.player == event.getEntity()) {
                 record(s, event.getPos(), event.getPlacedBlock(), true);
@@ -297,6 +378,12 @@ public class Recorder {
     }
 
     public static void onBreak(BreakBlockEvent event) {
+        if (event.getLevel().getBlockEntity(event.getPos()) instanceof SnowGlobeBlockEntity globe
+                && globe.isLocked() && !globe.isOwner(event.getPlayer())) {
+            event.setCanceled(true);
+            return;
+        }
+
         for (Session s : ACTIVE) {
             if (s.player == event.getPlayer()) {
                 record(s, event.getPos(), event.getState(), false);

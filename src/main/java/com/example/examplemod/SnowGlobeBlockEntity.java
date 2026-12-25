@@ -1,8 +1,16 @@
 package com.example.examplemod;
 
 import java.util.List;
+import java.util.UUID;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -10,9 +18,33 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 public class SnowGlobeBlockEntity extends BlockEntity {
     private List<Frame> frames = List.of();
+    private UUID owner;
 
     public SnowGlobeBlockEntity(BlockPos pos, BlockState state) {
         super(ExampleMod.SNOW_GLOBE_ENTITY.get(), pos, state);
+    }
+
+    public void setOwner(UUID newOwner) {
+        owner = newOwner;
+        setChanged();
+    }
+
+    public boolean isOwner(Player player) {
+        return owner != null && owner.equals(player.getUUID());
+    }
+
+    public boolean isLocked() {
+        return owner != null && settings.locked();
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
+        return saveWithoutMetadata(level.registryAccess());
+    }
+
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
     }
 
     public List<Frame> getFrames() {
@@ -50,6 +82,7 @@ public class SnowGlobeBlockEntity extends BlockEntity {
         output.putBoolean("GlobeShowLook", settings.showLookVector());
         output.putBoolean("GlobeLocked", settings.locked());
         output.store("actions", BlockAction.CODEC.listOf(), actions);
+        output.storeNullable("GlobeOwner", UUIDUtil.CODEC, owner);
     }
 
     @Override
@@ -74,6 +107,7 @@ public class SnowGlobeBlockEntity extends BlockEntity {
                 input.getBooleanOr("GlobeShowLook", d.showLookVector()),
                 input.getBooleanOr("GlobeLocked", d.locked())).clamped();
         actions = input.read("actions", BlockAction.CODEC.listOf()).orElse(List.of());
+        owner = input.read("GlobeOwner", UUIDUtil.CODEC).orElse(null);
     }
 
     private SnowGlobeSettings settings = SnowGlobeSettings.defaults();

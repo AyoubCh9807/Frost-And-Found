@@ -12,8 +12,8 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 public class SnowGlobeScreen extends Screen {
-    private static final DateTimeFormatter TS_FMT =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+            .withZone(ZoneId.systemDefault());
 
     private final BlockPos pos;
     private SnowGlobeSettings settings;
@@ -70,7 +70,8 @@ public class SnowGlobeScreen extends Screen {
         widthBox = new EditBox(font, left, top + 52, 104, 18, Component.literal("Width"));
         widthBox.setValue(lastValidWidth);
         widthBox.setResponder(text -> {
-            if (guardingInput) return;
+            if (guardingInput)
+                return;
             if (GlobeNumberInput.isValidDraft(text)) {
                 lastValidWidth = text;
             } else {
@@ -85,7 +86,8 @@ public class SnowGlobeScreen extends Screen {
         heightBox = new EditBox(font, left + 116, top + 52, 104, 18, Component.literal("Height"));
         heightBox.setValue(lastValidHeight);
         heightBox.setResponder(text -> {
-            if (guardingInput) return;
+            if (guardingInput)
+                return;
             if (GlobeNumberInput.isValidDraft(text)) {
                 lastValidHeight = text;
             } else {
@@ -96,23 +98,37 @@ public class SnowGlobeScreen extends Screen {
         });
         addRenderableWidget(heightBox);
 
-        addRenderableWidget(Button.builder(Component.literal("Start Recording"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("Record"), b -> {
             saveAndSyncSettings();
             ClientPacketDistributor.sendToServer(new SnowGlobeAction(pos, true));
             onClose();
-        }).bounds(left, top + 78, 106, 20).build());
+        }).bounds(left, top + 78, 70, 20).build());
 
-        addRenderableWidget(Button.builder(Component.literal("Play Recording"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("Play"), b -> {
             saveAndSyncSettings();
             ClientPacketDistributor.sendToServer(new SnowGlobeAction(pos, false));
             onClose();
-        }).bounds(left + 114, top + 78, 106, 20).build());
+        }).bounds(left + 75, top + 78, 70, 20).build());
 
-        addRenderableWidget(Button.builder(Component.literal("Playback"), b -> { tab = 0; rebuildWidgets(); })
+        addRenderableWidget(Button.builder(Component.literal("Stop"), b -> {
+            ClientPacketDistributor.sendToServer(new SnowGlobeCommand(pos, false));
+            onClose();
+        }).bounds(left + 150, top + 78, 70, 20).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Playback"), b -> {
+            tab = 0;
+            rebuildWidgets();
+        })
                 .bounds(left, top + 106, 70, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("Appearance"), b -> { tab = 1; rebuildWidgets(); })
+        addRenderableWidget(Button.builder(Component.literal("Appearance"), b -> {
+            tab = 1;
+            rebuildWidgets();
+        })
                 .bounds(left + 75, top + 106, 70, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("Safety"), b -> { tab = 2; rebuildWidgets(); })
+        addRenderableWidget(Button.builder(Component.literal("Safety"), b -> {
+            tab = 2;
+            rebuildWidgets();
+        })
                 .bounds(left + 150, top + 106, 70, 18).build());
 
         int stubY = top + 132;
@@ -137,15 +153,17 @@ public class SnowGlobeScreen extends Screen {
                 b.setMessage(Component.literal("Mirror: " + (stubMirror ? "ON" : "OFF")));
             }).bounds(left, stubY + 26, 106, 20).build());
         } else if (tab == 1) {
-            addRenderableWidget(Button.builder(Component.literal("Tint: #" + Integer.toHexString(stubTint).toUpperCase()), b -> {
-                stubTint = stubTint == 0x55CCFF ? 0x88FFDD : (stubTint == 0x88FFDD ? 0xFFAA44 : 0x55CCFF);
-                b.setMessage(Component.literal("Tint: #" + Integer.toHexString(stubTint).toUpperCase()));
-            }).bounds(left, stubY, 106, 20).build());
+            addRenderableWidget(
+                    Button.builder(Component.literal("Tint: #" + Integer.toHexString(stubTint).toUpperCase()), b -> {
+                        stubTint = stubTint == 0x55CCFF ? 0x88FFDD : (stubTint == 0x88FFDD ? 0xFFAA44 : 0x55CCFF);
+                        b.setMessage(Component.literal("Tint: #" + Integer.toHexString(stubTint).toUpperCase()));
+                    }).bounds(left, stubY, 106, 20).build());
 
-            addRenderableWidget(Button.builder(Component.literal("Opacity: " + Math.round(stubOpacity * 100) + "%"), b -> {
-                stubOpacity = stubOpacity >= 0.9f ? 0.35f : stubOpacity + 0.25f;
-                b.setMessage(Component.literal("Opacity: " + Math.round(stubOpacity * 100) + "%"));
-            }).bounds(left + 114, stubY, 106, 20).build());
+            addRenderableWidget(
+                    Button.builder(Component.literal("Opacity: " + Math.round(stubOpacity * 100) + "%"), b -> {
+                        stubOpacity = stubOpacity >= 0.9f ? 0.35f : stubOpacity + 0.25f;
+                        b.setMessage(Component.literal("Opacity: " + Math.round(stubOpacity * 100) + "%"));
+                    }).bounds(left + 114, stubY, 106, 20).build());
 
             addRenderableWidget(Button.builder(Component.literal("Player: " + (stubShowPlayer ? "ON" : "OFF")), b -> {
                 stubShowPlayer = !stubShowPlayer;
@@ -163,20 +181,21 @@ public class SnowGlobeScreen extends Screen {
             addRenderableWidget(Button.builder(Component.literal("Lock: " + (stubLocked ? "ON" : "OFF")), b -> {
                 stubLocked = !stubLocked;
                 b.setMessage(Component.literal("Lock: " + (stubLocked ? "ON" : "OFF")));
+                saveAndSyncSettings();
             }).bounds(left, stubY, 106, 20).build());
 
             addRenderableWidget(Button.builder(
-                    Component.literal(confirmClear ? "Confirm Clear?" : "Clear (Stub)"),
+                    Component.literal(confirmClear ? "Confirm Clear?" : "Clear"),
                     b -> {
                         if (!confirmClear) {
                             confirmClear = true;
                             b.setMessage(Component.literal("Confirm Clear?"));
                         } else {
                             confirmClear = false;
-                            b.setMessage(Component.literal("Clear (Stub)"));
+                            ClientPacketDistributor.sendToServer(new SnowGlobeCommand(pos, true));
+                            onClose();
                         }
-                    }
-            ).bounds(left + 114, stubY, 106, 20).build());
+                    }).bounds(left + 114, stubY, 106, 20).build());
         }
     }
 
@@ -197,8 +216,7 @@ public class SnowGlobeScreen extends Screen {
                 stubShowPlayer,
                 stubShowBlocks,
                 stubShowLook,
-                stubLocked
-        ).clamped();
+                stubLocked).clamped();
 
         if (minecraft != null && minecraft.level != null
                 && minecraft.level.getBlockEntity(pos) instanceof SnowGlobeBlockEntity globe) {
@@ -207,7 +225,7 @@ public class SnowGlobeScreen extends Screen {
         ClientPacketDistributor.sendToServer(new SnowGlobeUpdateSettings(pos, settings));
     }
 
-  @Override
+    @Override
     public void extractRenderState(GuiGraphicsExtractor graphics) {
         int left = width / 2 - 110;
         int top = height / 2 - 96;
