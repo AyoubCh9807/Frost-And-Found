@@ -49,9 +49,10 @@ public class SnowGlobeBlockEntity extends BlockEntity {
         output.putBoolean("GlobeShowBlocks", settings.showBlocks());
         output.putBoolean("GlobeShowLook", settings.showLookVector());
         output.putBoolean("GlobeLocked", settings.locked());
+        output.store("actions", BlockAction.CODEC.listOf(), actions);
     }
 
-   @Override
+    @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
         frames = input.read("frames", Frame.CODEC.listOf()).orElse(List.of());
@@ -71,8 +72,8 @@ public class SnowGlobeBlockEntity extends BlockEntity {
                 input.getBooleanOr("GlobeShowPlayer", d.showPlayer()),
                 input.getBooleanOr("GlobeShowBlocks", d.showBlocks()),
                 input.getBooleanOr("GlobeShowLook", d.showLookVector()),
-                input.getBooleanOr("GlobeLocked", d.locked())
-        ).clamped();
+                input.getBooleanOr("GlobeLocked", d.locked())).clamped();
+        actions = input.read("actions", BlockAction.CODEC.listOf()).orElse(List.of());
     }
 
     private SnowGlobeSettings settings = SnowGlobeSettings.defaults();
@@ -114,5 +115,16 @@ public class SnowGlobeBlockEntity extends BlockEntity {
                 cur.showBlocks(),
                 cur.showLookVector(),
                 cur.locked()));
+    }
+
+    private List<BlockAction> actions = List.of();
+
+    public List<BlockAction> getActions() {
+        return actions;
+    }
+
+    public void setActions(List<BlockAction> newActions) {
+        actions = List.copyOf(newActions);
+        setChanged();
     }
 }

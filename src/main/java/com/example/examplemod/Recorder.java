@@ -1,17 +1,24 @@
 package com.example.examplemod;
 
 import java.util.*;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.Rotations;
+import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
-import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.minecraft.core.Rotations;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 public class Recorder {
     private static final List<Session> ACTIVE = new ArrayList<>();
@@ -20,69 +27,35 @@ public class Recorder {
         ServerPlayer player;
         GlobalPos globe;
         List<Frame> frames;
+        List<BlockAction> actions;
         boolean recording;
         int tick;
         ArmorStand ghost;
     }
 
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").playToServer(SnowGlobeAction.TYPE, SnowGlobeAction.CODEC,
+        var registrar = event.registrar("1");
+
+        registrar.playToServer(SnowGlobeAction.TYPE, SnowGlobeAction.CODEC,
                 (action, context) -> start((ServerPlayer) context.player(), action));
-        event.registrar("1").playToClient(
-                SnowGlobeFramesSync.TYPE,
-                SnowGlobeFramesSync.CODEC,
-                (payload, context) -> {
-                    if (context.player().level().getBlockEntity(payload.pos()) instanceof SnowGlobeBlockEntity globe) {
-                        globe.setFramesFromClient(payload.frames());
-                    }
-                });
-        event.registrar("1").playToClient(
-                SnowGlobeStatus.TYPE,
-                SnowGlobeStatus.CODEC,
-                (payload, context) -> handleClientStatus(context.player(), payload));
-        event.registrar("1").playToClient(
-                SnowGlobeSettingsSync.TYPE,
-                SnowGlobeSettingsSync.CODEC,
-                (payload, context) -> {
-                    if (context.player().level().getBlockEntity(payload.pos()) instanceof SnowGlobeBlockEntity globe) {
-                        globe.setSettingsFromClient(payload.settings());
-                    }
-                });
-        event.registrar("1").playToServer(
-                SnowGlobeUpdateSettings.TYPE,
-                SnowGlobeUpdateSettings.CODEC,
-                (payload, context) -> {
-                    if (!(context.player() instanceof net.minecraft.server.level.ServerPlayer player))
+
+        registrar.playToServer(SnowGlobeUpdateSettings.TYPE, SnowGlobeUpdateSettings.CODEC,
+                (update, context) -> {
+                    ServerPlayer player = (ServerPlayer) context.player();
+                    if (!player.blockPosition().closerThan(update.pos(), 8))
                         return;
-                    if (!player.blockPosition().closerThan(payload.pos(), 8))
-                        return;
-                    if (player.level().getBlockEntity(payload.pos()) instanceof SnowGlobeBlockEntity globe) {
-                        SnowGlobeSettings current = globe.getSettings();
-                        SnowGlobeSettings incoming = payload.settings().clamped();
-                        // we keep the server timestamp authoritative
-                        globe.setSettings(new SnowGlobeSettings(
-                                incoming.recordingName(),
-                                current.recordedAtEpochMs(),
-                                incoming.widthBlocks(),
-                                incoming.heightBlocks(),
-                                incoming.playbackMode(),
-                                incoming.speed(),
-                                incoming.startOffsetTicks(),
-                                incoming.mirror(),
-                                incoming.tintRgb(),
-                                incoming.opacity(),
-                                incoming.showPlayer(),
-                                incoming.showBlocks(),
-                                incoming.showLookVector(),
-                                incoming.locked()));
+                    if (player.level().getBlockEntity(update.pos()) instanceof SnowGlobeBlockEntity globe) {
+                        globe.setSettings(update.settings());
                     }
                 });
+
+        registrar.playToClient(SnowGlobeFramesSync.TYPE, SnowGlobeFramesSync.CODEC);
+        registrar.playToClient(SnowGlobeSettingsSync.TYPE, SnowGlobeSettingsSync.CODEC);
     }
 
     private static void start(ServerPlayer player, SnowGlobeAction action) {
         if (!player.blockPosition().closerThan(action.pos(), 8))
             return;
-        // get the data stored on this particular globe
         if (!(player.level().getBlockEntity(action.pos()) instanceof SnowGlobeBlockEntity globe))
             return;
 
@@ -93,15 +66,22 @@ public class Recorder {
 
         if (s.recording) {
             s.frames = new ArrayList<>();
-            s.tick = -60; // 3s countdown
-            player.sendSystemMessage(Component.literal("Recording in 3 seconds..."));
+            s.actions = new ArrayList<>();
+            s.tick = -60;
+            player.sendSystemMessage(Component.literal("3").withColor(0xFF4444));
+            playSound((ServerLevel) player.level(), Vec3.atCenterOf(action.pos()),
+                    SoundEvents.NOTE_BLOCK_PLING.value(), 0.8f, 0.8f);
         } else {
             s.frames = globe.getFrames();
+            s.actions = globe.getActions();
             if (s.frames.isEmpty()) {
                 player.sendSystemMessage(Component.literal("Nothing recorded yet."));
                 return;
             }
+            playSound((ServerLevel) player.level(), Vec3.atCenterOf(action.pos()),
+                    SoundEvents.AMETHYST_BLOCK_CHIME, 1.0f, 1.2f);
         }
+
         ACTIVE.removeIf(other -> {
             if (other.player != player)
                 return false;
@@ -111,6 +91,16 @@ public class Recorder {
         ACTIVE.add(s);
     }
 
+    private static void removeGhost(Session s) {
+        if (s.ghost != null)
+            s.ghost.discard();
+    }
+
+    private static void playSound(ServerLevel level, Vec3 pos,
+            net.minecraft.sounds.SoundEvent sound, float volume, float pitch) {
+        level.playSound(null, pos.x, pos.y, pos.z, sound, SoundSource.BLOCKS, volume, pitch);
+    }
+
     public static void tick(ServerTickEvent.Post event) {
         ACTIVE.removeIf(s -> {
             if (s.player.hasDisconnected()) {
@@ -118,50 +108,64 @@ public class Recorder {
                 return true;
             }
             Vec3 origin = Vec3.atBottomCenterOf(s.globe.pos());
+            Vec3 center = Vec3.atCenterOf(s.globe.pos());
+            ServerLevel level = event.getServer().getLevel(s.globe.dimension());
 
             if (s.recording) {
-                switch (s.tick) {
-                    case -60 -> PacketDistributor.sendToPlayer(s.player,
-                            new SnowGlobeStatus(s.globe.pos(), SnowGlobeStatus.Kind.RED_3));
-                    case -40 -> PacketDistributor.sendToPlayer(s.player,
-                            new SnowGlobeStatus(s.globe.pos(), SnowGlobeStatus.Kind.YELLOW_2));
-                    case -20 -> PacketDistributor.sendToPlayer(s.player,
-                            new SnowGlobeStatus(s.globe.pos(), SnowGlobeStatus.Kind.GREEN_1));
-                    case 0 -> {
-                        PacketDistributor.sendToPlayer(s.player,
-                                new SnowGlobeStatus(s.globe.pos(), SnowGlobeStatus.Kind.STARTED));
-                        if (s.player.level() instanceof ServerLevel level) {
-                            Vec3 c = Vec3.atCenterOf(s.globe.pos());
-                            level.sendParticles(ParticleTypes.END_ROD, c.x, c.y + 0.5, c.z, 24, 0.4, 0.4, 0.4, 0.05);
-                        }
+                if (level != null && s.tick < 0 && s.tick % 20 == 0) {
+                    int remaining = (-s.tick) / 20;
+                    if (remaining == 2) {
+                        s.player.sendSystemMessage(Component.literal("2").withColor(0xFFCC00));
+                        playSound(level, center, SoundEvents.NOTE_BLOCK_PLING.value(), 0.8f, 1.0f);
+                    } else if (remaining == 1) {
+                        s.player.sendSystemMessage(Component.literal("1").withColor(0x44FF66));
+                        playSound(level, center, SoundEvents.NOTE_BLOCK_PLING.value(), 0.8f, 1.25f);
                     }
-                    default -> {
+                    level.sendParticles(ParticleTypes.SNOWFLAKE,
+                            center.x, center.y + 0.5, center.z, 12, 0.35, 0.35, 0.35, 0.01);
+                }
+
+                if (s.tick == 0) {
+                    s.player.sendSystemMessage(Component.literal("RECORDING (10s)").withColor(0x33DDFF));
+                    if (level != null) {
+                        playSound(level, center, SoundEvents.EXPERIENCE_ORB_PICKUP, 0.9f, 1.4f);
+                        level.sendParticles(ParticleTypes.END_ROD,
+                                center.x, center.y + 0.6, center.z, 18, 0.4, 0.4, 0.4, 0.02);
                     }
                 }
-                if (s.tick >= 0)
+
+                if (s.tick >= 0) {
                     s.frames.add(new Frame(
                             s.player.position().subtract(origin),
                             s.player.getYHeadRot(),
                             s.player.getXRot(),
                             s.player.isCrouching()));
 
+                    if (level != null && s.tick % 5 == 0) {
+                        Vec3 pp = s.player.position();
+                        level.sendParticles(ParticleTypes.SNOWFLAKE,
+                                pp.x, pp.y + 1.0, pp.z, 3, 0.25, 0.5, 0.25, 0.0);
+                    }
+                }
                 if (++s.tick < 200)
                     return false;
 
-                // save onto the globe if its still there
-                ServerLevel world = event.getServer().getLevel(s.globe.dimension());
-                if (world != null && world.getBlockEntity(s.globe.pos()) instanceof SnowGlobeBlockEntity globe) {
+                if (level != null && level.getBlockEntity(s.globe.pos()) instanceof SnowGlobeBlockEntity globe) {
                     globe.setFrames(s.frames);
-                    globe.stampRecordedNow();
-                    PacketDistributor.sendToPlayer(s.player,
-                            new SnowGlobeStatus(s.globe.pos(), SnowGlobeStatus.Kind.SAVED));
-                    Vec3 c = Vec3.atCenterOf(s.globe.pos());
-                    world.sendParticles(ParticleTypes.SNOWFLAKE, c.x, c.y + 0.6, c.z, 35, 0.5, 0.5, 0.5, 0.04);
+                    globe.setActions(s.actions);
+                    playSound(level, center, SoundEvents.PLAYER_LEVELUP, 0.7f, 1.5f);
+                    level.sendParticles(ParticleTypes.SNOWFLAKE,
+                            center.x, center.y + 0.6, center.z, 25, 0.5, 0.5, 0.5, 0.03);
+                    s.player.sendSystemMessage(Component.literal("HOLOGRAM SAVED").withColor(0x66AAFF));
                 }
                 return true;
             }
-            ServerLevel level = event.getServer().getLevel(s.globe.dimension());
+
             if (level == null || s.tick >= s.frames.size()) {
+                if (level != null) {
+                    playSound(level, center, net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
+                            net.minecraft.resources.Identifier.withDefaultNamespace("block.glass.break")), 0.4f, 1.6f);
+                }
                 removeGhost(s);
                 return true;
             }
@@ -169,65 +173,89 @@ public class Recorder {
             Frame f = s.frames.get(s.tick);
             Vec3 p = origin.add(f.pos());
 
-            if (s.ghost == null) { // spawns once only
+            if (s.ghost == null) {
                 s.ghost = new ArmorStand(level, p.x, p.y, p.z);
                 s.ghost.setNoGravity(true);
                 s.ghost.setShowArms(true);
-                s.ghost.setGlowingTag(true); // this is the hologram outline
+                s.ghost.setGlowingTag(true);
                 level.addFreshEntity(s.ghost);
+                level.sendParticles(ParticleTypes.END_ROD,
+                        p.x, p.y + 1.0, p.z, 20, 0.35, 0.7, 0.35, 0.02);
             }
-
-            // now it moves and turns every tick
             s.ghost.snapTo(p.x, p.y, p.z, f.yaw(), 0);
             s.ghost.setHeadPose(new Rotations(f.pitch(), 0, 0));
 
             if (s.tick % 4 == 0) {
                 level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + 1, p.z,
                         5, 0.3, 0.6, 0.3, 0);
+                level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, p.x, p.y + 0.2, p.z,
+                        1, 0.15, 0.1, 0.15, 0.0);
             }
+
+            replayBlocks(level, s);
             s.tick++;
             return false;
         });
     }
 
-    private static void handleClientStatus(net.minecraft.world.entity.player.Player player, SnowGlobeStatus payload) {
-        // and no this is not ai, I had to copy these symbols by sending them from my
-        // phone in a message app
-        Component msg = switch (payload.kind()) {
-            case RED_3 -> Component.literal("● 3").withColor(0xFF4444);
-            case YELLOW_2 -> Component.literal("● 2").withColor(0xFFCC00);
-            case GREEN_1 -> Component.literal("● 1").withColor(0x44FF66);
-            case STARTED -> Component.literal("▶ RECORDING (10s)").withColor(0x33DDFF);
-            case SAVED -> Component.literal("✔ HOLOGRAM SAVED").withColor(0x66AAFF);
-        };
-        player.sendSystemMessage(msg);
+    // show block changes without touching the actual world
+    private static void replayBlocks(ServerLevel level, Session s) {
+        for (BlockAction a : s.actions) {
+            int age = s.tick - a.tick();
+            if (age < 0)
+                continue; // didnt happened yet
 
-        float pitch = switch (payload.kind()) {
-            case RED_3 -> 0.7f;
-            case YELLOW_2 -> 0.95f;
-            case GREEN_1 -> 1.25f;
-            case STARTED -> 1.5f;
-            case SAVED -> 1.8f;
-        };
-        Object rawSound = switch (payload.kind()) {
-            case STARTED -> net.minecraft.sounds.SoundEvents.UI_TOAST_CHALLENGE_COMPLETE;
-            case SAVED -> net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP;
-            default -> net.minecraft.sounds.SoundEvents.NOTE_BLOCK_PLING;
-        };
-        player.playSound(resolveSound(rawSound), 0.8f, pitch);
-    }
+            BlockPos at = s.globe.pos().offset(a.offset());
+            double x = at.getX() + 0.5, y = at.getY() + 0.5, z = at.getZ() + 0.5;
 
-    private static net.minecraft.sounds.SoundEvent resolveSound(Object sound) {
-        if (sound instanceof net.minecraft.core.Holder<?> holder
-                && holder.value() instanceof net.minecraft.sounds.SoundEvent se) {
-            return se;
+            if (a.placed()) {
+                boolean brokenSince = s.actions.stream().anyMatch(b -> !b.placed()
+                        && b.offset().equals(a.offset())
+                        && b.tick() >= a.tick() && b.tick() <= s.tick);
+                // a marker lasts 80 ticks, we so send it again when it fades
+                if (!brokenSince && age % 80 == 0) {
+                    level.sendParticles(
+                            new BlockParticleOption(ParticleTypes.BLOCK_MARKER, a.state()),
+                            x, y, z, 1, 0, 0, 0, 0);
+                }
+            } else if (age == 0) {
+                level.sendParticles(
+                        new BlockParticleOption(ParticleTypes.BLOCK, a.state()),
+                        x, y, z, 30, 0.25, 0.25, 0.25, 0);
+                playSound(level, new Vec3(x, y, z), net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
+                        net.minecraft.resources.Identifier.withDefaultNamespace("block.snow.break")), 0.5f, 1.2f);
+            }
         }
-        return (net.minecraft.sounds.SoundEvent) sound;
     }
 
-    private static void removeGhost(Session s) {
-        if (s.ghost != null)
-            s.ghost.discard();
+    public static void onPlace(BlockEvent.EntityPlaceEvent event) {
+        for (Session s : ACTIVE) {
+            if (s.player == event.getEntity()) {
+                record(s, event.getPos(), event.getPlacedBlock(), true);
+            }
+        }
     }
 
+    public static void onBreak(BreakBlockEvent event) {
+        for (Session s : ACTIVE) {
+            if (s.player == event.getPlayer()) {
+                record(s, event.getPos(), event.getState(), false);
+            }
+        }
+    }
+
+    private static void record(Session s, BlockPos pos, BlockState state, boolean placed) {
+        if (!s.recording || s.tick < 0)
+            return;
+        s.actions.add(new BlockAction(s.tick, pos.subtract(s.globe.pos()), state, placed));
+    }
+
+    public static void protectGhost(AttackEntityEvent event) {
+        for (Session s : ACTIVE) {
+            if (s.ghost != null && s.ghost == event.getTarget()) {
+                event.setCanceled(true);
+                return;
+            }
+        }
+    }
 }
