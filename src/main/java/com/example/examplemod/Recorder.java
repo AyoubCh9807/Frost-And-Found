@@ -37,6 +37,42 @@ public class Recorder {
                 SnowGlobeStatus.TYPE,
                 SnowGlobeStatus.CODEC,
                 (payload, context) -> handleClientStatus(context.player(), payload));
+        event.registrar("1").playToClient(
+                SnowGlobeSettingsSync.TYPE,
+                SnowGlobeSettingsSync.CODEC,
+                (payload, context) -> {
+                    if (context.player().level().getBlockEntity(payload.pos()) instanceof SnowGlobeBlockEntity globe) {
+                        globe.setSettingsFromClient(payload.settings());
+                    }
+                });
+            event.registrar("1").playToServer(
+                SnowGlobeUpdateSettings.TYPE,
+                SnowGlobeUpdateSettings.CODEC,
+                (payload, context) -> {
+                    if (!(context.player() instanceof net.minecraft.server.level.ServerPlayer player)) return;
+                    if (!player.blockPosition().closerThan(payload.pos(), 8)) return;
+                    if (player.level().getBlockEntity(payload.pos()) instanceof SnowGlobeBlockEntity globe) {
+                        SnowGlobeSettings current = globe.getSettings();
+                        SnowGlobeSettings incoming = payload.settings().clamped();
+                        // we keep the server timestamp authoritative
+                        globe.setSettings(new SnowGlobeSettings(
+                                incoming.recordingName(),
+                                current.recordedAtEpochMs(),
+                                incoming.widthBlocks(),
+                                incoming.heightBlocks(),
+                                incoming.playbackMode(),
+                                incoming.speed(),
+                                incoming.startOffsetTicks(),
+                                incoming.mirror(),
+                                incoming.tintRgb(),
+                                incoming.opacity(),
+                                incoming.showPlayer(),
+                                incoming.showBlocks(),
+                                incoming.showLookVector(),
+                                incoming.locked()
+                        ));
+                    }
+                });
     }
 
     private static void start(ServerPlayer player, SnowGlobeAction action) {
@@ -105,6 +141,7 @@ public class Recorder {
                 ServerLevel world = event.getServer().getLevel(s.globe.dimension());
                 if (world != null && world.getBlockEntity(s.globe.pos()) instanceof SnowGlobeBlockEntity globe) {
                     globe.setFrames(s.frames);
+                    globe.stampRecordedNow();
                     PacketDistributor.sendToPlayer(s.player,
                             new SnowGlobeStatus(s.globe.pos(), SnowGlobeStatus.Kind.SAVED));
                     Vec3 c = Vec3.atCenterOf(s.globe.pos());

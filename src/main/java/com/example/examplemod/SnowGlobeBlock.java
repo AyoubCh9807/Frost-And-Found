@@ -36,9 +36,12 @@ public class SnowGlobeBlock extends Block implements EntityBlock {
     protected InteractionResult useWithoutItem(BlockState state, Level level,
             BlockPos pos, Player player, BlockHitResult hit) {
         if (level.isClientSide()) {
-            SnowGlobeScreen.open(pos);
+            if (level.getBlockEntity(pos) instanceof SnowGlobeBlockEntity globe) {
+                SnowGlobeClient.openScreen(globe);
+            }
+            return InteractionResult.SUCCESS;
         }
-        return InteractionResult.SUCCESS;
+        return InteractionResult.CONSUME;
     }
 
     @Override
