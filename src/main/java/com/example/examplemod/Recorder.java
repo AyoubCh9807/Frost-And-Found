@@ -390,7 +390,17 @@ public class Recorder {
 
                 if (s.showPlayer) {
                     if (s.ghost == null) {
-                        s.ghost = new ArmorStand(level, p.x, p.y, p.z);
+                        s.ghost = new ArmorStand(level, p.x, p.y, p.z) {
+                            @Override
+                            public boolean isIgnoringBlockTriggers() {
+                                return true;
+                            }
+
+                            @Override
+                            public boolean shouldBeSaved() {
+                                return false;
+                            }
+                        };
                         s.ghost.setNoGravity(true);
                         s.ghost.setShowArms(true);
                         s.ghost.setGlowingTag(true);
