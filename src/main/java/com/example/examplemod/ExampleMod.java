@@ -34,10 +34,11 @@ public class ExampleMod {
     public ExampleMod(IEventBus modEventBus) {
         BLOCKS.register(modEventBus);
         ITEMS.register(modEventBus);
+        BLOCK_ENTITIES.register(modEventBus);
+
         modEventBus.addListener(this::addCreative);
         modEventBus.addListener(Recorder::registerPayloads);
         NeoForge.EVENT_BUS.addListener(Recorder::tick);
-        BLOCK_ENTITIES.register(modEventBus);
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {

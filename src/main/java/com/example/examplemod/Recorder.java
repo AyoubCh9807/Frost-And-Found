@@ -10,6 +10,8 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.minecraft.core.Rotations;
+import net.minecraft.world.entity.decoration.ArmorStand;
 
 public class Recorder {
     private static final List<Session> ACTIVE = new ArrayList<>();
@@ -20,6 +22,7 @@ public class Recorder {
         List<Frame> frames;
         boolean recording;
         int tick;
+        ArmorStand ghost;
     }
 
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
@@ -45,12 +48,14 @@ public class Recorder {
                         globe.setSettingsFromClient(payload.settings());
                     }
                 });
-            event.registrar("1").playToServer(
+        event.registrar("1").playToServer(
                 SnowGlobeUpdateSettings.TYPE,
                 SnowGlobeUpdateSettings.CODEC,
                 (payload, context) -> {
-                    if (!(context.player() instanceof net.minecraft.server.level.ServerPlayer player)) return;
-                    if (!player.blockPosition().closerThan(payload.pos(), 8)) return;
+                    if (!(context.player() instanceof net.minecraft.server.level.ServerPlayer player))
+                        return;
+                    if (!player.blockPosition().closerThan(payload.pos(), 8))
+                        return;
                     if (player.level().getBlockEntity(payload.pos()) instanceof SnowGlobeBlockEntity globe) {
                         SnowGlobeSettings current = globe.getSettings();
                         SnowGlobeSettings incoming = payload.settings().clamped();
@@ -69,8 +74,7 @@ public class Recorder {
                                 incoming.showPlayer(),
                                 incoming.showBlocks(),
                                 incoming.showLookVector(),
-                                incoming.locked()
-                        ));
+                                incoming.locked()));
                     }
                 });
     }
@@ -98,14 +102,21 @@ public class Recorder {
                 return;
             }
         }
-        ACTIVE.removeIf(other -> other.player == player);
+        ACTIVE.removeIf(other -> {
+            if (other.player != player)
+                return false;
+            removeGhost(other);
+            return true;
+        });
         ACTIVE.add(s);
     }
 
     public static void tick(ServerTickEvent.Post event) {
         ACTIVE.removeIf(s -> {
-            if (s.player.hasDisconnected())
+            if (s.player.hasDisconnected()) {
+                removeGhost(s);
                 return true;
+            }
             Vec3 origin = Vec3.atBottomCenterOf(s.globe.pos());
 
             if (s.recording) {
@@ -149,26 +160,30 @@ public class Recorder {
                 }
                 return true;
             }
-
             ServerLevel level = event.getServer().getLevel(s.globe.dimension());
-            if (level == null || s.tick >= s.frames.size())
+            if (level == null || s.tick >= s.frames.size()) {
+                removeGhost(s);
                 return true;
-            if (s.tick % 2 == 0) {
-                Frame f = s.frames.get(s.tick);
-                Vec3 p = origin.add(f.pos());
-                double height = f.crouching() ? 1.4 : 1.8;
+            }
 
-                // body
-                for (double y = 0.1; y < height; y += 0.3) {
-                    level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + y, p.z,
-                            2, 0.1, 0.05, 0.1, 0);
-                }
+            Frame f = s.frames.get(s.tick);
+            Vec3 p = origin.add(f.pos());
 
-                // glowing dot in front of the face to show where the player looked
-                Vec3 look = Vec3.directionFromRotation(f.pitch(), f.yaw());
-                Vec3 nose = p.add(0, height - 0.2, 0).add(look.scale(0.5));
-                level.sendParticles(ParticleTypes.END_ROD, nose.x, nose.y, nose.z,
-                        1, 0, 0, 0, 0);
+            if (s.ghost == null) { // spawns once only
+                s.ghost = new ArmorStand(level, p.x, p.y, p.z);
+                s.ghost.setNoGravity(true);
+                s.ghost.setShowArms(true);
+                s.ghost.setGlowingTag(true); // this is the hologram outline
+                level.addFreshEntity(s.ghost);
+            }
+
+            // now it moves and turns every tick
+            s.ghost.snapTo(p.x, p.y, p.z, f.yaw(), 0);
+            s.ghost.setHeadPose(new Rotations(f.pitch(), 0, 0));
+
+            if (s.tick % 4 == 0) {
+                level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + 1, p.z,
+                        5, 0.3, 0.6, 0.3, 0);
             }
             s.tick++;
             return false;
@@ -176,7 +191,8 @@ public class Recorder {
     }
 
     private static void handleClientStatus(net.minecraft.world.entity.player.Player player, SnowGlobeStatus payload) {
-        // and no this is not ai, I had to copy these symbols by sending them from my phone in a message app
+        // and no this is not ai, I had to copy these symbols by sending them from my
+        // phone in a message app
         Component msg = switch (payload.kind()) {
             case RED_3 -> Component.literal("● 3").withColor(0xFF4444);
             case YELLOW_2 -> Component.literal("● 2").withColor(0xFFCC00);
@@ -208,4 +224,10 @@ public class Recorder {
         }
         return (net.minecraft.sounds.SoundEvent) sound;
     }
+
+    private static void removeGhost(Session s) {
+        if (s.ghost != null)
+            s.ghost.discard();
+    }
+
 }
