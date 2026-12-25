@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
@@ -98,6 +99,16 @@ public class Recorder {
             if (s.frames.isEmpty()) {
                 player.sendSystemMessage(Component.literal("Nothing recorded yet."));
                 return;
+            }
+            if (globe.getSettings().mirror()) {
+                s.frames = s.frames.stream().map(f -> new Frame(
+                        new Vec3(-f.pos().x, f.pos().y, f.pos().z),
+                        -f.yaw(), f.pitch(), f.crouching())).toList();
+                s.actions = s.actions.stream().map(a -> new BlockAction(
+                        a.tick(),
+                        new BlockPos(-a.offset().getX(), a.offset().getY(), a.offset().getZ()),
+                        a.state().mirror(Mirror.FRONT_BACK),
+                        a.placed())).toList();
             }
             playSound((ServerLevel) player.level(), Vec3.atCenterOf(action.pos()),
                     SoundEvents.AMETHYST_BLOCK_CHIME, 1.0f, 1.2f);
