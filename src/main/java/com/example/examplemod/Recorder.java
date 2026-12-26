@@ -3,7 +3,6 @@ package com.example.examplemod;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
-import net.minecraft.core.Rotations;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -11,18 +10,13 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -45,11 +39,11 @@ public class Recorder {
         int swing = -1;
         boolean recording;
         int tick;
-        ArmorStand ghost;
+        boolean visible;
         int halfWidth;
         int halfHeight;
         int tint;
-        int fill; // tint plus opacity, for ghost blocks
+        int fill;
         boolean showPlayer;
         boolean showBlocks;
         boolean showLook;
@@ -78,6 +72,7 @@ public class Recorder {
         registrar.playToClient(SnowGlobeFramesSync.TYPE, SnowGlobeFramesSync.CODEC);
         registrar.playToClient(SnowGlobeSettingsSync.TYPE, SnowGlobeSettingsSync.CODEC);
         registrar.playToClient(SnowGlobeGhostSync.TYPE, SnowGlobeGhostSync.CODEC);
+        registrar.playToClient(SnowGlobePlayerSync.TYPE, SnowGlobePlayerSync.CODEC);
     }
 
     private static void updateSettings(ServerPlayer player, SnowGlobeUpdateSettings update) {
@@ -131,7 +126,6 @@ public class Recorder {
 
             ACTIVE.removeIf(s -> {
                 if (!s.globe.equals(target)) return false;
-                removeGhost(s);
                 return true;
             });
             globe.setFrames(List.of());
@@ -166,7 +160,6 @@ public class Recorder {
         ACTIVE.removeIf(other -> {
             boolean redstoneHere = other.player == null && other.globe.equals(target);
             if (other.player != player && !redstoneHere) return false;
-            removeGhost(other);
             return true;
         });
 
@@ -268,7 +261,6 @@ public class Recorder {
 
         ACTIVE.removeIf(s -> {
             if (!s.globe.equals(target)) return false;
-            removeGhost(s);
             return true;
         });
 
@@ -301,10 +293,6 @@ public class Recorder {
         });
     }
 
-    private static void removeGhost(Session s) {
-        if (s.ghost != null) s.ghost.discard();
-    }
-
     private static void playSound(ServerLevel level, Vec3 pos,
             net.minecraft.sounds.SoundEvent sound, float volume, float pitch) {
         level.playSound(null, pos.x, pos.y, pos.z, sound, SoundSource.BLOCKS, volume, pitch);
@@ -316,7 +304,6 @@ public class Recorder {
 
         ACTIVE.removeIf(s -> {
             if (s.player != null && s.player.hasDisconnected()) {
-                removeGhost(s);
                 return true;
             }
             Vec3 origin = Vec3.atBottomCenterOf(s.globe.pos());
@@ -385,7 +372,7 @@ public class Recorder {
                                 pp.x, pp.y + 1.0, pp.z, 3, 0.25, 0.5, 0.25, 0.0);
                     }
                 }
-                // buckets and flowing liquids don't fire place events, so look for changes
+                // buckets and flowing liquids dont fire place events, so we just look for changes
                 if (level != null && s.tick >= 0 && s.tick % 2 == 0) {
                     recordLiquids(level, s);
                 }
@@ -415,7 +402,6 @@ public class Recorder {
                     playSound(level, center, net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
                             net.minecraft.resources.Identifier.withDefaultNamespace("block.glass.break")), 0.4f, 1.6f);
                 }
-                removeGhost(s);
                 return true;
             }
 
@@ -428,43 +414,25 @@ public class Recorder {
             Frame next = s.frames.get(Math.min(s.tick + 1, s.frames.size() - 1));
 
             if (f.pos().y <= OUTSIDE.y) {
-                removeGhost(s);
-                s.ghost = null;
+                s.visible = false;
             } else {
                 Vec3 to = next.pos().y <= OUTSIDE.y ? f.pos() : next.pos();
                 Vec3 p = origin.add(f.pos().lerp(to, s.time - s.tick));
 
                 if (s.showPlayer) {
-                    if (s.ghost == null) {
-                        s.ghost = new ArmorStand(level, p.x, p.y, p.z) {
-                            @Override
-                            public boolean isIgnoringBlockTriggers() {
-                                return true;
-                            }
-
-                            @Override
-                            public boolean shouldBeSaved() {
-                                return false;
-                            }
-
-                            @Override
-                            public boolean hurtServer(ServerLevel world, DamageSource source, float amount) {
-                                return false;
-                            }
-                        };
-                        s.ghost.setNoGravity(true);
-                        s.ghost.setShowArms(true);
-                        s.ghost.setGlowingTag(true);
-                        s.ghost.setSilent(true);
-                        level.addFreshEntity(s.ghost);
+                    if (!s.visible) {
+                        s.visible = true;
                         level.sendParticles(ParticleTypes.END_ROD,
                                 p.x, p.y + 1.0, p.z, 20, 0.35, 0.7, 0.35, 0.02);
                     }
-                    s.ghost.snapTo(p.x, p.y, p.z, f.yaw(), 0);
-                    s.ghost.setHeadPose(new Rotations(f.pitch(), 0, 0));
-                    if (s.tick < s.hands.size()) {
-                        applyHands(s.ghost, s.hands.get(s.tick));
-                    }
+                    HandFrame hands = s.tick < s.hands.size() ? s.hands.get(s.tick) : null;
+                    PacketDistributor.sendToPlayersNear(level, null,
+                            s.globe.pos().getX(), s.globe.pos().getY(), s.globe.pos().getZ(), 64,
+                            new SnowGlobePlayerSync(s.globe.pos(), p, f.yaw(), f.pitch(), f.crouching(),
+                                    hands == null ? -1 : hands.swingTime(),
+                                    hands == null ? ItemStack.EMPTY : hands.mainHand().copy(),
+                                    hands == null ? ItemStack.EMPTY : hands.offHand().copy(),
+                                    s.fill));
 
                     if (s.clock % 4 == 0) {
                         level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + 1, p.z,
@@ -485,21 +453,6 @@ public class Recorder {
             advance(s);
             return false;
         });
-    }
-
-    private static void applyHands(ArmorStand ghost, HandFrame hands) {
-        if (!ItemStack.matches(ghost.getItemBySlot(EquipmentSlot.MAINHAND), hands.mainHand())) {
-            ghost.setItemSlot(EquipmentSlot.MAINHAND, hands.mainHand().copy());
-        }
-        if (!ItemStack.matches(ghost.getItemBySlot(EquipmentSlot.OFFHAND), hands.offHand())) {
-            ghost.setItemSlot(EquipmentSlot.OFFHAND, hands.offHand().copy());
-        }
-
-        float lift = 0;
-        if (hands.swingTime() >= 0) {
-            lift = (float) Math.sin(Math.min(1.0, (hands.swingTime() + 1) / 6.0) * Math.PI) * 90;
-        }
-        ghost.setRightArmPose(new Rotations(-15 - lift, 0, 10));
     }
 
     private static void drawLook(ServerLevel level, Vec3 feet, Frame f, int tint) {
@@ -644,23 +597,5 @@ public class Recorder {
                 || Math.abs(offset.getY()) > s.halfHeight
                 || Math.abs(offset.getZ()) > s.halfWidth) return;
         s.actions.add(new BlockAction(s.tick, offset, state, placed));
-    }
-
-    public static void protectGhostItems(PlayerInteractEvent.EntityInteract event) {
-        for (Session s : ACTIVE) {
-            if (s.ghost != null && s.ghost == event.getTarget()) {
-                event.setCanceled(true);
-                return;
-            }
-        }
-    }
-
-    public static void protectGhost(AttackEntityEvent event) {
-        for (Session s : ACTIVE) {
-            if (s.ghost != null && s.ghost == event.getTarget()) {
-                event.setCanceled(true);
-                return;
-            }
-        }
     }
 }
