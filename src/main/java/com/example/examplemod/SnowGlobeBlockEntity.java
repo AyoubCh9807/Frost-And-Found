@@ -20,6 +20,7 @@ public class SnowGlobeBlockEntity extends BlockEntity {
     private List<Frame> frames = List.of();
     private UUID owner;
     private List<HandFrame> hands = List.of();
+    private List<List<EntityShot>> entities = List.of();
 
     public SnowGlobeBlockEntity(BlockPos pos, BlockState state) {
         super(ExampleMod.SNOW_GLOBE_ENTITY.get(), pos, state);
@@ -54,6 +55,15 @@ public class SnowGlobeBlockEntity extends BlockEntity {
     @Override
     public Packet<ClientGamePacketListener> getUpdatePacket() {
         return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    public List<List<EntityShot>> getEntities() {
+        return entities;
+    }
+
+    public void setEntities(List<List<EntityShot>> newEntities) {
+        entities = List.copyOf(newEntities);
+        setChanged();
     }
 
     public List<HandFrame> getHands() {
@@ -102,6 +112,7 @@ public class SnowGlobeBlockEntity extends BlockEntity {
         output.store("actions", BlockAction.CODEC.listOf(), actions);
         output.storeNullable("GlobeOwner", UUIDUtil.CODEC, owner);
         output.store("hands", HandFrame.CODEC.listOf(), hands);
+        output.store("entities", EntityShot.CODEC.listOf().listOf(), entities);
     }
 
     @Override
@@ -128,6 +139,7 @@ public class SnowGlobeBlockEntity extends BlockEntity {
         actions = input.read("actions", BlockAction.CODEC.listOf()).orElse(List.of());
         owner = input.read("GlobeOwner", UUIDUtil.CODEC).orElse(null);
         hands = input.read("hands", HandFrame.CODEC.listOf()).orElse(List.of());
+        entities = input.read("entities", EntityShot.CODEC.listOf().listOf()).orElse(List.of());
     }
 
     private SnowGlobeSettings settings = SnowGlobeSettings.defaults();

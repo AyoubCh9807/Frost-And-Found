@@ -35,6 +35,7 @@ public class Recorder {
         List<Frame> frames;
         List<BlockAction> actions;
         List<HandFrame> hands;
+        List<List<EntityShot>> entities;
         Map<BlockPos, BlockState> liquids;
         int swing = -1;
         boolean recording;
@@ -43,7 +44,7 @@ public class Recorder {
         int halfWidth;
         int halfHeight;
         int tint;
-        int fill;
+        int fill; // tint and opacity for ghost blocks
         boolean showPlayer;
         boolean showBlocks;
         boolean showLook;
@@ -73,6 +74,7 @@ public class Recorder {
         registrar.playToClient(SnowGlobeSettingsSync.TYPE, SnowGlobeSettingsSync.CODEC);
         registrar.playToClient(SnowGlobeGhostSync.TYPE, SnowGlobeGhostSync.CODEC);
         registrar.playToClient(SnowGlobePlayerSync.TYPE, SnowGlobePlayerSync.CODEC);
+        registrar.playToClient(SnowGlobeEntitySync.TYPE, SnowGlobeEntitySync.CODEC);
     }
 
     private static void updateSettings(ServerPlayer player, SnowGlobeUpdateSettings update) {
@@ -131,6 +133,7 @@ public class Recorder {
             globe.setFrames(List.of());
             globe.setActions(List.of());
             globe.setHands(List.of());
+            globe.setEntities(List.of());
             globe.clearRecordedStamp();
             player.sendSystemMessage(Component.literal("Recording cleared."));
             return;
@@ -173,6 +176,7 @@ public class Recorder {
             s.frames = new ArrayList<>();
             s.actions = new ArrayList<>();
             s.hands = new ArrayList<>();
+            s.entities = new ArrayList<>();
             s.tick = -60;
             player.sendSystemMessage(Component.literal("3").withColor(0xFF4444));
             playSound((ServerLevel) player.level(), Vec3.atCenterOf(action.pos()),
@@ -212,8 +216,10 @@ public class Recorder {
         s.frames = globe.getFrames();
         s.actions = globe.getActions();
         s.hands = globe.getHands();
+        s.entities = globe.getEntities();
 
         if (globe.getSettings().mirror()) {
+            s.entities = s.entities.stream().map(EntityRecorder::mirror).toList();
             s.frames = s.frames.stream().map(f -> new Frame(
                     new Vec3(-f.pos().x, f.pos().y, f.pos().z),
                     -f.yaw(), f.pitch(), f.crouching())).toList();
@@ -372,7 +378,10 @@ public class Recorder {
                                 pp.x, pp.y + 1.0, pp.z, 3, 0.25, 0.5, 0.25, 0.0);
                     }
                 }
-                // buckets and flowing liquids dont fire place events, so we just look for changes
+                if (level != null && s.tick >= 0) {
+                    s.entities.add(EntityRecorder.capture(level, s.globe.pos(), s.halfWidth, s.halfHeight));
+                }
+                // buckets and flowing liquids dont fire place events so we look for changes
                 if (level != null && s.tick >= 0 && s.tick % 2 == 0) {
                     recordLiquids(level, s);
                 }
@@ -387,6 +396,7 @@ public class Recorder {
                     globe.setFrames(s.frames);
                     globe.setActions(s.actions);
                     globe.setHands(s.hands);
+                    globe.setEntities(EntityRecorder.changedOnly(s.entities));
                     globe.stampRecordedNow();
                     playSound(level, center, SoundEvents.PLAYER_LEVELUP, 0.7f, 1.5f);
                     level.sendParticles(ParticleTypes.SNOWFLAKE,
@@ -449,6 +459,10 @@ public class Recorder {
 
             if (s.showBlocks) {
                 replayBlocks(level, s);
+                PacketDistributor.sendToPlayersNear(level, null,
+                        s.globe.pos().getX(), s.globe.pos().getY(), s.globe.pos().getZ(), 64,
+                        new SnowGlobeEntitySync(s.globe.pos(),
+                                s.tick < s.entities.size() ? s.entities.get(s.tick) : List.of(), s.fill));
             }
             advance(s);
             return false;
