@@ -11,6 +11,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.decoration.ArmorStand;
@@ -18,6 +21,7 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -34,6 +38,8 @@ public class Recorder {
         GlobalPos globe;
         List<Frame> frames;
         List<BlockAction> actions;
+        List<HandFrame> hands;
+        int swing = -1;
         boolean recording;
         int tick;
         ArmorStand ghost;
@@ -124,6 +130,7 @@ public class Recorder {
             });
             globe.setFrames(List.of());
             globe.setActions(List.of());
+            globe.setHands(List.of());
             player.sendSystemMessage(Component.literal("Recording cleared."));
             return;
         }
@@ -165,6 +172,7 @@ public class Recorder {
         if (s.recording) {
             s.frames = new ArrayList<>();
             s.actions = new ArrayList<>();
+            s.hands = new ArrayList<>();
             s.tick = -60;
             player.sendSystemMessage(Component.literal("3").withColor(0xFF4444));
             playSound((ServerLevel) player.level(), Vec3.atCenterOf(action.pos()),
@@ -200,6 +208,7 @@ public class Recorder {
         s.speed = globe.getSettings().speed();
         s.frames = globe.getFrames();
         s.actions = globe.getActions();
+        s.hands = globe.getHands();
 
         if (globe.getSettings().mirror()) {
             s.frames = s.frames.stream().map(f -> new Frame(
@@ -338,6 +347,11 @@ public class Recorder {
                             s.player.getYHeadRot(),
                             s.player.getXRot(),
                             s.player.isCrouching()));
+                    s.swing = s.player.isSwinging() ? (s.swing + 1) % 6 : -1;
+                    s.hands.add(new HandFrame(
+                            outside ? ItemStack.EMPTY : s.player.getMainHandItem().copy(),
+                            outside ? ItemStack.EMPTY : s.player.getOffhandItem().copy(),
+                            s.swing));
 
                     if (level != null && s.tick % 5 == 0) {
                         Vec3 pp = s.player.position();
@@ -355,6 +369,7 @@ public class Recorder {
                     }
                     globe.setFrames(s.frames);
                     globe.setActions(s.actions);
+                    globe.setHands(s.hands);
                     playSound(level, center, SoundEvents.PLAYER_LEVELUP, 0.7f, 1.5f);
                     level.sendParticles(ParticleTypes.SNOWFLAKE,
                             center.x, center.y + 0.6, center.z, 25, 0.5, 0.5, 0.5, 0.03);
@@ -400,16 +415,25 @@ public class Recorder {
                             public boolean shouldBeSaved() {
                                 return false;
                             }
+
+                            @Override
+                            public boolean hurtServer(ServerLevel world, DamageSource source, float amount) {
+                                return false;
+                            }
                         };
                         s.ghost.setNoGravity(true);
                         s.ghost.setShowArms(true);
                         s.ghost.setGlowingTag(true);
+                        s.ghost.setSilent(true);
                         level.addFreshEntity(s.ghost);
                         level.sendParticles(ParticleTypes.END_ROD,
                                 p.x, p.y + 1.0, p.z, 20, 0.35, 0.7, 0.35, 0.02);
                     }
                     s.ghost.snapTo(p.x, p.y, p.z, f.yaw(), 0);
                     s.ghost.setHeadPose(new Rotations(f.pitch(), 0, 0));
+                    if (s.tick < s.hands.size()) {
+                        applyHands(s.ghost, s.hands.get(s.tick));
+                    }
 
                     if (s.clock % 4 == 0) {
                         level.sendParticles(ParticleTypes.SNOWFLAKE, p.x, p.y + 1, p.z,
@@ -430,6 +454,21 @@ public class Recorder {
             advance(s);
             return false;
         });
+    }
+
+    private static void applyHands(ArmorStand ghost, HandFrame hands) {
+        if (!ItemStack.matches(ghost.getItemBySlot(EquipmentSlot.MAINHAND), hands.mainHand())) {
+            ghost.setItemSlot(EquipmentSlot.MAINHAND, hands.mainHand().copy());
+        }
+        if (!ItemStack.matches(ghost.getItemBySlot(EquipmentSlot.OFFHAND), hands.offHand())) {
+            ghost.setItemSlot(EquipmentSlot.OFFHAND, hands.offHand().copy());
+        }
+
+        float lift = 0;
+        if (hands.swingTime() >= 0) {
+            lift = (float) Math.sin(Math.min(1.0, (hands.swingTime() + 1) / 6.0) * Math.PI) * 90;
+        }
+        ghost.setRightArmPose(new Rotations(-15 - lift, 0, 10));
     }
 
     private static void drawLook(ServerLevel level, Vec3 feet, Frame f, int tint) {
@@ -540,6 +579,15 @@ public class Recorder {
                 || Math.abs(offset.getZ()) > s.halfWidth)
             return;
         s.actions.add(new BlockAction(s.tick, offset, state, placed));
+    }
+
+    public static void protectGhostItems(PlayerInteractEvent.EntityInteract event) {
+        for (Session s : ACTIVE) {
+            if (s.ghost != null && s.ghost == event.getTarget()) {
+                event.setCanceled(true);
+                return;
+            }
+        }
     }
 
     public static void protectGhost(AttackEntityEvent event) {

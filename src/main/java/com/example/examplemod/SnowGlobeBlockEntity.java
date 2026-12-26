@@ -19,6 +19,7 @@ import net.minecraft.world.level.storage.ValueOutput;
 public class SnowGlobeBlockEntity extends BlockEntity {
     private List<Frame> frames = List.of();
     private UUID owner;
+    private List<HandFrame> hands = List.of();
 
     public SnowGlobeBlockEntity(BlockPos pos, BlockState state) {
         super(ExampleMod.SNOW_GLOBE_ENTITY.get(), pos, state);
@@ -53,6 +54,15 @@ public class SnowGlobeBlockEntity extends BlockEntity {
     @Override
     public Packet<ClientGamePacketListener> getUpdatePacket() {
         return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    public List<HandFrame> getHands() {
+        return hands;
+    }
+
+    public void setHands(List<HandFrame> newHands) {
+        hands = List.copyOf(newHands);
+        setChanged();
     }
 
     public List<Frame> getFrames() {
@@ -91,6 +101,7 @@ public class SnowGlobeBlockEntity extends BlockEntity {
         output.putBoolean("GlobeLocked", settings.locked());
         output.store("actions", BlockAction.CODEC.listOf(), actions);
         output.storeNullable("GlobeOwner", UUIDUtil.CODEC, owner);
+        output.store("hands", HandFrame.CODEC.listOf(), hands);
     }
 
     @Override
@@ -116,6 +127,7 @@ public class SnowGlobeBlockEntity extends BlockEntity {
                 input.getBooleanOr("GlobeLocked", d.locked())).clamped();
         actions = input.read("actions", BlockAction.CODEC.listOf()).orElse(List.of());
         owner = input.read("GlobeOwner", UUIDUtil.CODEC).orElse(null);
+        hands = input.read("hands", HandFrame.CODEC.listOf()).orElse(List.of());
     }
 
     private SnowGlobeSettings settings = SnowGlobeSettings.defaults();

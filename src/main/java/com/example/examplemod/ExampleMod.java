@@ -42,6 +42,7 @@ public class ExampleMod {
         NeoForge.EVENT_BUS.addListener(Recorder::protectGhost);
         NeoForge.EVENT_BUS.addListener(Recorder::onPlace);
         NeoForge.EVENT_BUS.addListener(Recorder::onBreak);
+        NeoForge.EVENT_BUS.addListener(Recorder::protectGhostItems);
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {
