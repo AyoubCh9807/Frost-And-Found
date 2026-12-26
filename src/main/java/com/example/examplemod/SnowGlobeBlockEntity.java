@@ -153,10 +153,18 @@ public class SnowGlobeBlockEntity extends BlockEntity {
     }
 
     public void stampRecordedNow() {
+        stampRecorded(System.currentTimeMillis());
+    }
+
+    public void clearRecordedStamp() {
+        stampRecorded(0L);
+    }
+
+    private void stampRecorded(long time) {
         SnowGlobeSettings cur = this.settings;
         setSettings(new SnowGlobeSettings(
                 cur.recordingName(),
-                System.currentTimeMillis(),
+                time,
                 cur.widthBlocks(),
                 cur.heightBlocks(),
                 cur.playbackMode(),
