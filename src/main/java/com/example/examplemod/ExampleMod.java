@@ -22,7 +22,7 @@ public class ExampleMod {
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
 
     public static final DeferredBlock<SnowGlobeBlock> SNOW_GLOBE = BLOCKS.registerBlock("snow_globe",
-            SnowGlobeBlock::new);
+            SnowGlobeBlock::new, properties -> properties.strength(3.0f, 6.0f).requiresCorrectToolForDrops());
     public static final DeferredItem<BlockItem> SNOW_GLOBE_ITEM = ITEMS.registerSimpleBlockItem("snow_globe",
             SNOW_GLOBE);
     public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister
