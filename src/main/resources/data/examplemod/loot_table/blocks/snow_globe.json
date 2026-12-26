@@ -13,18 +13,20 @@
               "condition": "minecraft:tool/can_silk_touch"
             },
             {
-              "type": "minecraft:group",
-              "children": [
-                {
-                  "type": "minecraft:item",
-                  "name": "minecraft:amethyst_shard"
-                },
-                { "type": "minecraft:item", "name": "minecraft:gold_ingot" }
-              ]
+              "type": "minecraft:item",
+              "name": "minecraft:amethyst_shard"
             }
           ]
         }
       ]
+    },
+    {
+      "rolls": 1,
+      "condition": {
+        "type": "minecraft:inverted",
+        "term": "minecraft:tool/can_silk_touch"
+      },
+      "entries": [{ "type": "minecraft:item", "name": "minecraft:gold_ingot" }]
     }
   ]
 }
