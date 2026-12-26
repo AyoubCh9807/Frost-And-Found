@@ -17,6 +17,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -40,6 +41,7 @@ public class Recorder {
         List<Frame> frames;
         List<BlockAction> actions;
         List<HandFrame> hands;
+        Map<BlockPos, BlockState> liquids;
         int swing = -1;
         boolean recording;
         int tick;
@@ -47,6 +49,7 @@ public class Recorder {
         int halfWidth;
         int halfHeight;
         int tint;
+        int fill; // tint plus opacity, for ghost blocks
         boolean showPlayer;
         boolean showBlocks;
         boolean showLook;
@@ -58,7 +61,6 @@ public class Recorder {
         int last = -1;
         int clock;
         boolean done;
-        final Map<BlockAction, Integer> markers = new HashMap<>();
     }
 
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
@@ -75,6 +77,7 @@ public class Recorder {
 
         registrar.playToClient(SnowGlobeFramesSync.TYPE, SnowGlobeFramesSync.CODEC);
         registrar.playToClient(SnowGlobeSettingsSync.TYPE, SnowGlobeSettingsSync.CODEC);
+        registrar.playToClient(SnowGlobeGhostSync.TYPE, SnowGlobeGhostSync.CODEC);
     }
 
     private static void updateSettings(ServerPlayer player, SnowGlobeUpdateSettings update) {
@@ -205,6 +208,9 @@ public class Recorder {
         s.showPlayer = globe.getSettings().showPlayer();
         s.showBlocks = globe.getSettings().showBlocks();
         s.showLook = globe.getSettings().showLookVector();
+
+        int alpha = (int) (globe.getSettings().opacity() * 255);
+        s.fill = (alpha << 24) | (s.tint & 0xFFFFFF);
     }
 
     private static void preparePlayback(Session s, SnowGlobeBlockEntity globe) {
@@ -379,6 +385,10 @@ public class Recorder {
                                 pp.x, pp.y + 1.0, pp.z, 3, 0.25, 0.5, 0.25, 0.0);
                     }
                 }
+                // buckets and flowing liquids don't fire place events, so look for changes
+                if (level != null && s.tick >= 0 && s.tick % 2 == 0) {
+                    recordLiquids(level, s);
+                }
                 if (++s.tick < 200 && !s.done) return false;
 
                 if (level != null && level.getBlockEntity(s.globe.pos())
@@ -534,33 +544,69 @@ public class Recorder {
 
     // show block changes without touching the actual world
     private static void replayBlocks(ServerLevel level, Session s) {
-        for (BlockAction a : s.actions) {
-            int age = s.tick - a.tick();
-            if (age < 0) continue; // didnt happened yet
+        Map<BlockPos, BlockState> ghosts = new LinkedHashMap<>();
+        Set<BlockPos> seen = new HashSet<>();
 
+        for (BlockAction a : s.actions) {
             BlockPos at = s.globe.pos().offset(a.offset());
-            double x = at.getX() + 0.5, y = at.getY() + 0.5, z = at.getZ() + 0.5;
+            boolean first = seen.add(at);
+
+            if (a.tick() > s.tick) { // didnt happened yet
+                if (first && !a.placed()) ghosts.put(at, a.state());
+                continue;
+            }
 
             if (a.placed()) {
-                boolean brokenSince = s.actions.stream().anyMatch(b -> !b.placed()
-                        && b.offset().equals(a.offset())
-                        && b.tick() >= a.tick() && b.tick() <= s.tick);
-                // a marker lasts 80 ticks, we so send it again when it fades
-                Integer sent = s.markers.get(a);
-                if (!brokenSince && (sent == null || s.clock - sent >= 80)) {
-                    s.markers.put(a, s.clock);
-                    level.sendParticles(
-                            new BlockParticleOption(ParticleTypes.BLOCK_MARKER, a.state()),
-                            x, y, z, 1, 0, 0, 0, 0);
-                }
-            } else if (s.direction > 0 && a.tick() > s.last && a.tick() <= s.tick) {
+                ghosts.put(at, a.state());
+                continue;
+            }
+
+            ghosts.remove(at);
+            if (s.direction > 0 && a.tick() > s.last && !(a.state().getBlock() instanceof LiquidBlock)) {
+                double x = at.getX() + 0.5, y = at.getY() + 0.5, z = at.getZ() + 0.5;
                 level.sendParticles(
                         new BlockParticleOption(ParticleTypes.BLOCK, a.state()),
                         x, y, z, 30, 0.25, 0.25, 0.25, 0);
                 playSound(level, new Vec3(x, y, z), net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
-                            net.minecraft.resources.Identifier.withDefaultNamespace("block.snow.break")), 0.5f, 1.2f);
+                        net.minecraft.resources.Identifier.withDefaultNamespace("block.snow.break")), 0.5f, 1.2f);
             }
         }
+
+        // tell nearby clients which ghost blocks to draw
+        if (s.clock % 2 == 0) {
+            PacketDistributor.sendToPlayersNear(level, null,
+                    s.globe.pos().getX(), s.globe.pos().getY(), s.globe.pos().getZ(), 64,
+                    new SnowGlobeGhostSync(s.globe.pos(), List.copyOf(ghosts.keySet()),
+                            List.copyOf(ghosts.values()), s.fill));
+        }
+    }
+
+    private static void recordLiquids(ServerLevel level, Session s) {
+        BlockPos globe = s.globe.pos();
+        Map<BlockPos, BlockState> now = new HashMap<>();
+
+        for (BlockPos pos : BlockPos.betweenClosed(
+                globe.offset(-s.halfWidth, -s.halfHeight, -s.halfWidth),
+                globe.offset(s.halfWidth, s.halfHeight, s.halfWidth))) {
+            if (!level.isLoaded(pos)) continue;
+            BlockState state = level.getBlockState(pos);
+            if (state.getBlock() instanceof LiquidBlock) {
+                now.put(pos.immutable(), state);
+            }
+        }
+
+        if (s.liquids != null) {
+            now.forEach((pos, state) -> {
+                if (!state.equals(s.liquids.get(pos))) record(s, pos, state, true);
+            });
+            s.liquids.forEach((pos, old) -> {
+                if (now.containsKey(pos)) return;
+                BlockState current = level.getBlockState(pos);
+                if (current.isAir()) record(s, pos, old, false);
+                else record(s, pos, current, true);
+            });
+        }
+        s.liquids = now;
     }
 
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
