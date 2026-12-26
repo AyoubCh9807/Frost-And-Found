@@ -32,6 +32,7 @@ public class Recorder {
     private static final List<Session> ACTIVE = new ArrayList<>();
     private static final Vec3 OUTSIDE = new Vec3(0, -10000, 0);
     private static final Map<SnowGlobeBlockEntity, Boolean> GLOBES = new HashMap<>();
+    private static final Map<GlobalPos, Integer> PREVIEWS = new HashMap<>();
 
     private static class Session {
         ServerPlayer player;
@@ -116,7 +117,12 @@ public class Recorder {
 
         GlobalPos target = GlobalPos.of(player.level().dimension(), command.pos());
 
-        if (command.clear()) {
+        if (command.action() == SnowGlobeCommand.PREVIEW) {
+            PREVIEWS.put(target, 200);
+            return;
+        }
+
+        if (command.action() == SnowGlobeCommand.CLEAR) {
             if (globe.isLocked()) {
                 player.sendSystemMessage(Component.literal("This globe is locked."));
                 return;
@@ -134,6 +140,8 @@ public class Recorder {
             player.sendSystemMessage(Component.literal("Recording cleared."));
             return;
         }
+
+        PREVIEWS.remove(target);
 
         for (Session s : ACTIVE) {
             if (s.globe.equals(target) && (!s.recording || s.player == player)) {
@@ -275,6 +283,27 @@ public class Recorder {
         ACTIVE.add(s);
     }
 
+    private static void drawPreviews(MinecraftServer server) {
+        PREVIEWS.entrySet().removeIf(preview -> {
+            GlobalPos target = preview.getKey();
+            ServerLevel level = server.getLevel(target.dimension());
+            if (level == null || !level.isLoaded(target.pos())
+                    || !(level.getBlockEntity(target.pos()) instanceof SnowGlobeBlockEntity globe)) {
+                return true;
+            }
+
+            int ticksLeft = preview.getValue();
+            if (ticksLeft % 10 == 0) {
+                AreaOutline.draw(level, target.pos(),
+                        (int) (globe.getSettings().widthBlocks() / 2),
+                        (int) (globe.getSettings().heightBlocks() / 2),
+                        globe.getSettings().tintRgb());
+            }
+            preview.setValue(ticksLeft - 1);
+            return ticksLeft <= 1;
+        });
+    }
+
     private static void removeGhost(Session s) {
         if (s.ghost != null)
             s.ghost.discard();
@@ -287,6 +316,7 @@ public class Recorder {
 
     public static void tick(ServerTickEvent.Post event) {
         checkRedstone(event.getServer());
+        drawPreviews(event.getServer());
 
         ACTIVE.removeIf(s -> {
             if (s.player != null && s.player.hasDisconnected()) {

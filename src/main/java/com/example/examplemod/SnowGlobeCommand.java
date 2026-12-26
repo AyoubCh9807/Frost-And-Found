@@ -7,13 +7,17 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
-public record SnowGlobeCommand(BlockPos pos, boolean clear) implements CustomPacketPayload {
+public record SnowGlobeCommand(BlockPos pos, int action) implements CustomPacketPayload {
+    public static final int STOP = 0;
+    public static final int CLEAR = 1;
+    public static final int PREVIEW = 2;
+
     public static final Type<SnowGlobeCommand> TYPE = new Type<>(
             Identifier.fromNamespaceAndPath(ExampleMod.MODID, "command"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, SnowGlobeCommand> CODEC = StreamCodec.composite(
             BlockPos.STREAM_CODEC, SnowGlobeCommand::pos,
-            ByteBufCodecs.BOOL, SnowGlobeCommand::clear,
+            ByteBufCodecs.VAR_INT, SnowGlobeCommand::action,
             SnowGlobeCommand::new);
 
     @Override

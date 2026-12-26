@@ -116,7 +116,7 @@ public class SnowGlobeScreen extends Screen {
         }).bounds(left + 75, top + 78, 70, 20).build());
 
         addRenderableWidget(Button.builder(Component.literal("Stop"), b -> {
-            ClientPacketDistributor.sendToServer(new SnowGlobeCommand(pos, false));
+            ClientPacketDistributor.sendToServer(new SnowGlobeCommand(pos, SnowGlobeCommand.STOP));
             onClose();
         }).bounds(left + 150, top + 78, 70, 20).build());
 
@@ -157,6 +157,12 @@ public class SnowGlobeScreen extends Screen {
                 stubMirror = !stubMirror;
                 b.setMessage(Component.literal("Mirror: " + (stubMirror ? "ON" : "OFF")));
             }).bounds(left, stubY + 26, 106, 20).build());
+
+            addRenderableWidget(Button.builder(Component.literal("Preview Area"), b -> {
+                saveAndSyncSettings();
+                ClientPacketDistributor.sendToServer(new SnowGlobeCommand(pos, SnowGlobeCommand.PREVIEW));
+                onClose();
+            }).bounds(left + 114, stubY + 26, 106, 20).build());
         } else if (tab == 1) {
             addRenderableWidget(Button.builder(Component.literal("Tint: " + tintName(stubTint)), b -> {
                 stubTint = TINT_COLORS[(tintIndex(stubTint) + 1) % TINT_COLORS.length];
@@ -196,7 +202,7 @@ public class SnowGlobeScreen extends Screen {
                             b.setMessage(Component.literal("Confirm Clear?"));
                         } else {
                             confirmClear = false;
-                            ClientPacketDistributor.sendToServer(new SnowGlobeCommand(pos, true));
+                            ClientPacketDistributor.sendToServer(new SnowGlobeCommand(pos, SnowGlobeCommand.CLEAR));
                             onClose();
                         }
                     }).bounds(left + 114, stubY, 106, 20).build());
