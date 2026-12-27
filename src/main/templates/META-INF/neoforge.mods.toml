@@ -36,7 +36,7 @@ logoBlur=false
 iconBlur=false
 
 # A text field displayed in the mod UI
-credits="Everyone who contributed on github and supports my development" #optional
+credits="Everyone who contributed on Github and supports my development" #optional
 
 # The authors of the mod, displayed in the mod UI (optional)
 authors="Itercio"
