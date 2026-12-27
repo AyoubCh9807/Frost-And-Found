@@ -1,0 +1,13 @@
+{
+  "itemGroup.snowment": "Snowment Tab",
+  "block.snowment.example_block": "Example Block",
+  "item.snowment.example_item": "Example Item",
+
+  "snowment.configuration.title": "Snowment Configs",
+  "snowment.configuration.section.snowment.common.toml": "Snowment Configs",
+  "snowment.configuration.section.snowment.common.toml.title": "Snowment Configs",
+  "snowment.configuration.items": "Item List",
+  "snowment.configuration.logDirtBlock": "Log Dirt Block",
+  "snowment.configuration.magicNumberIntroduction": "Magic Number Text",
+  "snowment.configuration.magicNumber": "Magic Number"
+}
