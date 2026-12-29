@@ -1,5 +1,5 @@
 .gradle
-build/
+# build/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/**/build/
 
@@ -32,3 +32,7 @@ run/
 **/src/generated/**/.cache/
 repo/
 !**/src/**/repo/
+build/*
+!build/libs/
+build/libs/*
+!build/libs/snowment-*.jar
